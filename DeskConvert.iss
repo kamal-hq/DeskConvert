@@ -9,6 +9,14 @@
   #error "Installer asset SHA-256 verification failed. Run 'python desktop/verify_installer_assets.py' to inspect mismatches."
 #endif
 
+; Run 20-second frozen GUI (IsHungAppWindow) & local HTTP smoke test unless already run by build_release.py
+#ifndef SKIP_PREPROC_SMOKE
+  #define SmokeExitCode Exec("python", "desktop\smoke_test_frozen.py", ".", 1, 0)
+  #if SmokeExitCode != 0
+    #error "Frozen dist\DeskConvert\DeskConvert.exe failed desktop/smoke_test_frozen.py (window hung or HTTP check failed). Packaging aborted."
+  #endif
+#endif
+
 [Setup]
 AppId={{DC2024-DESKCONVERT-MK-001}
 AppName={#MyAppName}

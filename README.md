@@ -84,10 +84,15 @@ python -m pytest tests/test_core.py tests/test_bridge.py -v
 ### Build Windows Installer (`.exe`)
 
 ```bash
+# Recommended single-command gated pipeline (builds web, verifies SHA-256, freezes exe, runs 20s IsHungAppWindow smoke test, then packages installer):
+python desktop/build_release.py
+
+# Or step-by-step:
 npm run build
 python desktop/verify_installer_assets.py   # verifies pinned SHA-256 hashes for Tesseract & Poppler
 pyinstaller DeskConvert.spec --noconfirm
-iscc DeskConvert.iss                        # also runs verify_installer_assets.py automatically at compile time
+python desktop/smoke_test_frozen.py         # 20s frozen GUI (IsHungAppWindow) & localhost HTTP gate
+iscc DeskConvert.iss                        # also enforces verify_installer_assets.py + smoke_test_frozen.py at compile time
 ```
 
 Installer output: `installer_output/DeskConvert_Setup.exe`
