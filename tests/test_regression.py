@@ -165,7 +165,7 @@ def test_js_api_end_to_end_normal_flows_and_boundary_rejections(tmp_path, monkey
     try:
         # 1. App info & settings (camelCase + snake_case + clamping + rejection)
         info = js_api.get_app_info()
-        assert info["isDesktop"] is True and info["version"] == "2.0.0"
+        assert info["isDesktop"] is True and info["version"] == "2.0.1"
 
         saved = js_api.save_settings({
             "defaultOutputDirectory": str(out_dir),

@@ -1,5 +1,5 @@
 #define MyAppName "DeskConvert"
-#define MyAppVersion "2.0.0"
+#define MyAppVersion "2.0.1"
 #define MyAppPublisher "Muhammad Kamal"
 #define MyAppExeName "DeskConvert.exe"
 

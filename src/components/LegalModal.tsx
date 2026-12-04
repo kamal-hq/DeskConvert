@@ -298,7 +298,7 @@ export function LegalModal({
           {activeTab === 'licenses' && (
             <>
               <p className="legal-meta">
-                DeskConvert v2.0.0 · Source License: <b>MIT</b> · Copyright © 2026 Muhammad Kamal
+                DeskConvert v2.0.1 · Source License: <b>MIT</b> · Copyright © 2026 Muhammad Kamal
               </p>
 
               <h3>DeskConvert Licensing</h3>

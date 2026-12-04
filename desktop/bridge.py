@@ -261,7 +261,7 @@ class DeskConvertBridge:
 
     def get_app_info(self) -> Dict[str, Any]:
         return {
-            "version": "2.0.0",
+            "version": "2.0.1",
             "platform": sys.platform,
             "isDesktop": True,
         }

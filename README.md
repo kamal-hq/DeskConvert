@@ -1,6 +1,6 @@
 # DeskConvert
 
-> **Privacy-First Local PDF & Image Studio**  
+> **Privacy-First Local PDF & Image Studio (v2.0.1)**  
 > Available both **online in your browser (Vercel)** and as a **standalone Windows desktop app**, built and maintained by **Muhammad Kamal**.
 
 ---
@@ -10,7 +10,7 @@
 | Platform | Access Link | Details |
 | :--- | :--- | :--- |
 | **Web Studio (Live)** | **[https://desk-convert.vercel.app/](https://desk-convert.vercel.app/)** | 100% in-browser WASM — zero uploads, instant access |
-| **Windows Desktop App** | **[DeskConvert_Setup.exe](https://github.com/kamal-hq/DeskConvert/releases/latest/download/DeskConvert_Setup.exe)** | Windows 10/11 (64-bit) — bundles Poppler & Tesseract OCR |
+| **Windows Desktop App (v2.0.1)** | **[DeskConvert_Setup.exe](https://github.com/kamal-hq/DeskConvert/releases/latest/download/DeskConvert_Setup.exe)** | Windows 10/11 (64-bit) — bundles Poppler & Tesseract OCR |
 
 - **Web App (Zero Uploads):** Runs 100% locally in your browser at **[desk-convert.vercel.app](https://desk-convert.vercel.app/)** using WebAssembly (`pdf-lib`, `pdfjs-dist`, HTML5 Canvas, `jszip`, and `tesseract.js`). Your files never leave your device.
 - **Windows Desktop App (`DeskConvert_Setup.exe`):** Uses the exact same studio UI wrapped in a native WebView2 shell (`pywebview`) powered by offline Python engines (`PyMuPDF`, `Pillow`, `Tesseract OCR`, `Poppler`) for large batches, recursive folder drops, and Quick Save.
