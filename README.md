@@ -1,6 +1,6 @@
 # DeskConvert
 
-> **Privacy-First Local PDF & Image Studio**  
+> **Privacy-First Local PDF & Image Studio (v2.0.1)**  
 > Available both **online in your browser (Vercel)** and as a **standalone Windows desktop app**, built and maintained by **Muhammad Kamal**.
 
 ---
@@ -10,7 +10,7 @@
 | Platform | Access Link | Details |
 | :--- | :--- | :--- |
 | **Web Studio (Live)** | **[https://desk-convert.vercel.app/](https://desk-convert.vercel.app/)** | 100% in-browser WASM — zero uploads, instant access |
-| **Windows Desktop App** | **[DeskConvert_Setup.exe](https://github.com/kamal-hq/DeskConvert/releases/latest/download/DeskConvert_Setup.exe)** | Windows 10/11 (64-bit) — bundles Poppler & Tesseract OCR |
+| **Windows Desktop App (v2.0.1)** | **[DeskConvert_Setup.exe](https://github.com/kamal-hq/DeskConvert/releases/latest/download/DeskConvert_Setup.exe)** | Windows 10/11 (64-bit) — bundles Poppler & Tesseract OCR |
 
 - **Web App (Zero Uploads):** Runs 100% locally in your browser at **[desk-convert.vercel.app](https://desk-convert.vercel.app/)** using WebAssembly (`pdf-lib`, `pdfjs-dist`, HTML5 Canvas, `jszip`, and `tesseract.js`). Your files never leave your device.
 - **Windows Desktop App (`DeskConvert_Setup.exe`):** Uses the exact same studio UI wrapped in a native WebView2 shell (`pywebview`) powered by offline Python engines (`PyMuPDF`, `Pillow`, `Tesseract OCR`, `Poppler`) for large batches, recursive folder drops, and Quick Save.
@@ -84,10 +84,15 @@ python -m pytest tests/test_core.py tests/test_bridge.py -v
 ### Build Windows Installer (`.exe`)
 
 ```bash
+# Recommended single-command gated pipeline (builds web, verifies SHA-256, freezes exe, runs 20s IsHungAppWindow smoke test, then packages installer):
+python desktop/build_release.py
+
+# Or step-by-step:
 npm run build
 python desktop/verify_installer_assets.py   # verifies pinned SHA-256 hashes for Tesseract & Poppler
 pyinstaller DeskConvert.spec --noconfirm
-iscc DeskConvert.iss                        # also runs verify_installer_assets.py automatically at compile time
+python desktop/smoke_test_frozen.py         # 20s frozen GUI (IsHungAppWindow) & localhost HTTP gate
+iscc DeskConvert.iss                        # also enforces verify_installer_assets.py + smoke_test_frozen.py at compile time
 ```
 
 Installer output: `installer_output/DeskConvert_Setup.exe`

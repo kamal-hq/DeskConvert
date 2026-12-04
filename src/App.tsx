@@ -1191,7 +1191,7 @@ export default function App() {
             <span className="desktop-active-pill">
               <Icon name="check" size={13} />
               <span>Desktop App</span>
-              <small>v2.0</small>
+              <small>v2.0.1</small>
             </span>
           ) : (
             <button
@@ -1201,7 +1201,7 @@ export default function App() {
             >
               <Icon name="download" size={16} />
               <span>Desktop app</span>
-              <small>v2.0</small>
+              <small>v2.0.1</small>
             </button>
           )}
         </div>
@@ -1414,7 +1414,7 @@ export default function App() {
               )}
 
               <footer className="studio-footer">
-                <span>DeskConvert v2.0 · 100% Local Processing</span>
+                <span>DeskConvert v2.0.1 · 100% Local Processing</span>
                 <nav aria-label="Footer legal links">
                   <a
                     href="/privacy"

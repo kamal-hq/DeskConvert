@@ -1,5 +1,5 @@
 #define MyAppName "DeskConvert"
-#define MyAppVersion "2.0.0"
+#define MyAppVersion "2.0.1"
 #define MyAppPublisher "Muhammad Kamal"
 #define MyAppExeName "DeskConvert.exe"
 
@@ -7,6 +7,14 @@
 #define VerifyExitCode Exec("python", "desktop\verify_installer_assets.py", ".", 1, 0)
 #if VerifyExitCode != 0
   #error "Installer asset SHA-256 verification failed. Run 'python desktop/verify_installer_assets.py' to inspect mismatches."
+#endif
+
+; Run 20-second frozen GUI (IsHungAppWindow) & local HTTP smoke test unless already run by build_release.py
+#ifndef SKIP_PREPROC_SMOKE
+  #define SmokeExitCode Exec("python", "desktop\smoke_test_frozen.py", ".", 1, 0)
+  #if SmokeExitCode != 0
+    #error "Frozen dist\DeskConvert\DeskConvert.exe failed desktop/smoke_test_frozen.py (window hung or HTTP check failed). Packaging aborted."
+  #endif
 #endif
 
 [Setup]

@@ -300,7 +300,7 @@ export function DownloadDesktopModal({
           </div>
           <div>
             <p>WINDOWS STANDALONE APP</p>
-            <h2>DeskConvert Desktop v2.0</h2>
+            <h2>DeskConvert Desktop v2.0.1</h2>
           </div>
           <button className="icon-button" aria-label="Close download modal" onClick={onClose}>
             <Icon name="close" />

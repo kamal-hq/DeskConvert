@@ -77,6 +77,32 @@ def _normalize_origin(url: str) -> Optional[str]:
     return f"{parsed.scheme}://{parsed.hostname.lower()}{port_part}"
 
 
+def peek_window_url(window: Any) -> Optional[str]:
+    """
+    Reads the WebView's current URL WITHOUT calling pywebview's @_loaded_call decorator
+    (`window.events.loaded.wait(20)`), preventing STA GUI-thread self-deadlocks during
+    `before_load` / `pywebviewready` startup events.
+    """
+    if window is None:
+        return None
+    native = getattr(window, "native", None)
+    browser = getattr(native, "browser", None) if native is not None else None
+    if browser is not None and hasattr(browser, "url"):
+        return browser.url
+
+    events = getattr(window, "events", None)
+    loaded_event = getattr(events, "loaded", None) if events is not None else None
+    if loaded_event is None or loaded_event.is_set():
+        get_url = getattr(window, "get_current_url", None)
+        if callable(get_url):
+            try:
+                return get_url()
+            except Exception:
+                return None
+
+    return getattr(window, "real_url", None)
+
+
 def _safe_error(err: Exception, fallback: str) -> Exception:
     """Propagates intentional validation/user errors cleanly without raw stack/path leaks."""
     if isinstance(err, (ValueError, PermissionError, FileNotFoundError, RuntimeError)):
@@ -209,10 +235,7 @@ class DeskConvertBridge:
         """Ensures bridge calls only execute while the WebView is on the local app origin."""
         if self.window is None or not self._allowed_origin:
             return
-        try:
-            current_url = self.window.get_current_url()
-        except Exception:
-            current_url = None
+        current_url = peek_window_url(self.window)
         if not current_url:
             return
         current_origin = _normalize_origin(current_url)
@@ -238,7 +261,7 @@ class DeskConvertBridge:
 
     def get_app_info(self) -> Dict[str, Any]:
         return {
-            "version": "2.0.0",
+            "version": "2.0.1",
             "platform": sys.platform,
             "isDesktop": True,
         }

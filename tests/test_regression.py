@@ -28,8 +28,13 @@ import pymupdf as fitz
 from PIL import Image
 
 from desktop import app as desktop_app
-from desktop.app import DeskConvertLocalServer, handle_navigation_attempt, is_allowed_app_url
-from desktop.bridge import ALLOWED_JS_API_METHODS, DeskConvertBridge
+from desktop.app import (
+    DeskConvertLocalServer,
+    _attach_navigation_guard,
+    handle_navigation_attempt,
+    is_allowed_app_url,
+)
+from desktop.bridge import ALLOWED_JS_API_METHODS, DeskConvertBridge, peek_window_url
 from desktop.verify_installer_assets import DEFAULT_ASSETS_DIR, DEFAULT_MANIFEST_PATH, verify_assets
 from utils.settings import SettingsManager
 from utils.validators import Validators
@@ -160,7 +165,7 @@ def test_js_api_end_to_end_normal_flows_and_boundary_rejections(tmp_path, monkey
     try:
         # 1. App info & settings (camelCase + snake_case + clamping + rejection)
         info = js_api.get_app_info()
-        assert info["isDesktop"] is True and info["version"] == "2.0.0"
+        assert info["isDesktop"] is True and info["version"] == "2.0.1"
 
         saved = js_api.save_settings({
             "defaultOutputDirectory": str(out_dir),
@@ -518,3 +523,96 @@ def test_real_installer_assets_manifest_passes():
         pytest.skip("installer_assets/ directory not present in this checkout")
     ok, errors = verify_assets(DEFAULT_ASSETS_DIR, DEFAULT_MANIFEST_PATH)
     assert ok is True, f"Installer SHA-256 verification failed: {errors}"
+
+
+def test_navigation_guard_never_calls_blocking_get_current_url_before_loaded():
+    """
+    Regression test for the Windows `(Not Responding)` startup deadlock:
+    During `window.events.before_load` (which fires synchronously on the WinForms STA UI thread
+    BEFORE `window.events.loaded` is set), neither `_attach_navigation_guard` nor
+    `DeskConvertBridge._assert_app_origin` may call `window.get_current_url()` (which blocks
+    on `events.loaded.wait(20)` and deadlocks against `generate_js_object`).
+    """
+    import threading
+
+    class _UnloadedEvent:
+        def is_set(self) -> bool:
+            return False
+
+    class _Events:
+        def __init__(self):
+            self.before_load_handlers = []
+            self.loaded = _UnloadedEvent()
+
+    class _BeforeLoadList:
+        def __init__(self, sink: list):
+            self._sink = sink
+
+        def __iadd__(self, fn):
+            self._sink.append(fn)
+            return self
+
+    class _Browser:
+        def __init__(self, url: str):
+            self.url = url
+            self.webview = None
+
+    class _Native:
+        InvokeRequired = False
+
+        def __init__(self, url: str):
+            self.browser = _Browser(url)
+
+    class _DeadlockTrapWindow:
+        def __init__(self, url: str):
+            self._url_prefix = "http://127.0.0.1:49999/"
+            self.real_url = f"{self._url_prefix}index.html"
+            self.native = _Native(url)
+            self._handlers: list = []
+            self.events = type(
+                "Evt",
+                (),
+                {
+                    "before_load": _BeforeLoadList(self._handlers),
+                    "loaded": _UnloadedEvent(),
+                },
+            )()
+            self.load_url_calls: list[str] = []
+
+        def get_current_url(self) -> str:
+            raise AssertionError(
+                "DEADLOCK REGRESSION: get_current_url() (@_loaded_call) must NEVER be called while loaded.is_set() is False!"
+            )
+
+        def load_url(self, url: str) -> None:
+            self.load_url_calls.append(url)
+
+    bridge = DeskConvertBridge()
+    js_api = bridge.create_js_api()
+    try:
+        win = _DeadlockTrapWindow("http://127.0.0.1:49999/index.html")
+        bridge.attach_window(win)
+        _attach_navigation_guard(win, bridge)
+        assert len(win._handlers) == 1
+
+        # 1. Firing before_load on valid local URL completes instantaneously without calling get_current_url()
+        assert peek_window_url(win) == "http://127.0.0.1:49999/index.html"
+        win._handlers[0]()
+        assert win.load_url_calls == []
+
+        # 2. Bridge calls during pywebviewready (before `loaded` is set) also succeed without calling get_current_url()
+        assert js_api.get_app_info()["isDesktop"] is True
+
+        # 3. Unauthorized URL in native.browser.url blocks bridge calls AND triggers async revert
+        win.native.browser.url = "https://evil.example/hijack"
+        with pytest.raises(PermissionError):
+            js_api.get_app_info()
+        win._handlers[0]()
+        # Wait briefly for async daemon revert thread
+        for _ in range(20):
+            if win.load_url_calls:
+                break
+            threading.Event().wait(0.02)
+        assert win.load_url_calls == ["http://127.0.0.1:49999/index.html"]
+    finally:
+        bridge.cleanup()

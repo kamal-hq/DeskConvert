@@ -6,11 +6,16 @@ import webbrowser
 from typing import Optional
 from urllib.parse import urlsplit
 
+if not getattr(sys, "frozen", False):
+    ROOT_DIR = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
+    if ROOT_DIR not in sys.path:
+        sys.path.insert(0, ROOT_DIR)
+
 import bottle
 import webview
 import webview.http as webview_http
 
-from desktop.bridge import DeskConvertBridge
+from desktop.bridge import DeskConvertBridge, peek_window_url
 from utils.validators import Validators
 
 logger = logging.getLogger("deskconvert.desktop")
@@ -39,17 +44,30 @@ def is_allowed_app_url(url: str, allowed_origin: str) -> bool:
     )
 
 
-def handle_navigation_attempt(uri: str, allowed_origin: str) -> bool:
+def handle_navigation_attempt(
+    uri: str,
+    allowed_origin: str,
+    *,
+    async_browser_open: bool = False,
+) -> bool:
     """
     Navigation policy for the Desktop WebView:
     - Returns True if the WebView may navigate to `uri` (same local origin or about:blank).
     - Otherwise returns False (block navigation). If `uri` matches the strict external
       allowlist (https://github.com/kamal-hq/DeskConvert), opens it in the default browser.
+      When `async_browser_open=True` (used inside GUI-thread WebView2 handlers), launches
+      the browser on a daemon thread so OS ShellExecute never stalls the WinForms UI loop.
     """
     if is_allowed_app_url(uri, allowed_origin):
         return True
     if Validators.is_allowed_external_url(uri):
-        webbrowser.open(uri.strip(), new=2)
+        clean_uri = uri.strip()
+        if async_browser_open:
+            threading.Thread(
+                target=webbrowser.open, args=(clean_uri, 2), daemon=True
+            ).start()
+        else:
+            webbrowser.open(clean_uri, new=2)
     else:
         logger.warning("Blocked WebView navigation to disallowed URI: %s", uri)
     return False
@@ -156,32 +174,37 @@ class DeskConvertLocalServer(webview_http.BottleServer):
 
 
 def _attach_navigation_guard(window: webview.Window, bridge: DeskConvertBridge) -> None:
-    """Locks navigation to the local app origin and enforces the GitHub external allowlist."""
+    """
+    Locks navigation to the local app origin and enforces the GitHub external allowlist
+    without blocking the WinForms STA GUI thread.
+    """
     allowed_origin = (window._url_prefix or "").rstrip("/")
     if not allowed_origin:
         return
     bridge.set_allowed_origin(allowed_origin)
+    native_hooked = False
 
-    def _on_before_load() -> None:
-        current = window.get_current_url() or ""
-        if current and not is_allowed_app_url(current, allowed_origin):
-            logger.warning("Reverting unauthorized WebView navigation: %s", current)
-            window.load_url(f"{allowed_origin}/index.html")
-
-    window.events.before_load += _on_before_load
-
-    # Hook native WebView2 NavigationStarting & NewWindowRequested when running on Windows
-    def _hook_native_webview2() -> None:
+    def _ensure_native_webview2_hooks() -> None:
+        """
+        Attaches NavigationStarting & NewWindowRequested directly on the WinForms STA UI thread
+        (called from `before_load`, which executes on the STA UI thread inside
+        `EdgeChrome.on_navigation_completed` after CoreWebView2 is ready).
+        """
+        nonlocal native_hooked
+        if native_hooked:
+            return
         try:
             native = getattr(window, "native", None)
-            browser = getattr(native, "browser", None) if native is not None else None
+            if native is None or getattr(native, "InvokeRequired", False):
+                return
+            browser = getattr(native, "browser", None)
             wv = getattr(browser, "webview", None) if browser is not None else None
             if wv is None:
                 return
 
             def _on_nav_starting(_sender, args) -> None:
                 uri = str(args.Uri)
-                if not handle_navigation_attempt(uri, allowed_origin):
+                if not handle_navigation_attempt(uri, allowed_origin, async_browser_open=True):
                     args.Cancel = True
 
             wv.NavigationStarting += _on_nav_starting
@@ -190,13 +213,31 @@ def _attach_navigation_guard(window: webview.Window, bridge: DeskConvertBridge) 
             if core_wv2 is not None:
                 def _on_new_window(_sender, args) -> None:
                     args.Handled = True
-                    handle_navigation_attempt(str(args.Uri), allowed_origin)
+                    handle_navigation_attempt(
+                        str(args.Uri), allowed_origin, async_browser_open=True
+                    )
 
                 core_wv2.NewWindowRequested += _on_new_window
+
+            native_hooked = True
         except Exception as err:
             logger.debug("Native WebView2 navigation hook skipped: %s", err)
 
-    window.events.loaded += _hook_native_webview2
+    def _on_before_load() -> None:
+        # IMPORTANT: `before_load` executes synchronously on the WinForms STA UI thread
+        # BEFORE `window.events.loaded` is set. Always use `peek_window_url(window)` here —
+        # calling `window.get_current_url()` would block on `events.loaded.wait(20)` and deadlock!
+        _ensure_native_webview2_hooks()
+        current = peek_window_url(window) or ""
+        if current and not is_allowed_app_url(current, allowed_origin):
+            logger.warning("Reverting unauthorized WebView navigation: %s", current)
+            threading.Thread(
+                target=window.load_url,
+                args=(f"{allowed_origin}/index.html",),
+                daemon=True,
+            ).start()
+
+    window.events.before_load += _on_before_load
 
 
 def launch_desktop_app() -> None:
@@ -236,3 +277,7 @@ def launch_desktop_app() -> None:
         server=DeskConvertLocalServer,
         icon=icon_path if os.path.isfile(icon_path) else None,
     )
+
+
+if __name__ == "__main__":
+    launch_desktop_app()
