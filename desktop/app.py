@@ -258,7 +258,7 @@ def launch_desktop_app() -> None:
     js_api = bridge.create_js_api()
 
     window = webview.create_window(
-        title="DeskConvert — Local PDF & Image Studio",
+        title="DeskConvert · Local PDF & Image Studio",
         url=index_html,
         js_api=js_api,
         width=1320,

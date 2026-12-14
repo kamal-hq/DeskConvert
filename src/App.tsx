@@ -33,6 +33,7 @@ import {
   triggerBrowserDownload,
 } from './engines/webEngine';
 import { BrandMark, Icon, type IconName } from './components/Icons';
+import { collectDroppedFiles } from './utils/dropFiles';
 import { LegalModal, type LegalTab } from './components/LegalModal';
 import { DownloadDesktopModal, PreviewModal, SettingsModal } from './components/Modals';
 import { ToastStack } from './components/Toast';
@@ -121,47 +122,6 @@ function loadWebHistory(): HistoryEntry[] {
   } catch {
     return [];
   }
-}
-
-async function collectDroppedFiles(dataTransfer: DataTransfer): Promise<File[]> {
-  const files: File[] = [];
-  const items = Array.from(dataTransfer.items || []);
-
-  const readEntry = async (entry: FileSystemEntry): Promise<void> => {
-    if (entry.isFile) {
-      const file = await new Promise<File>((resolve, reject) => {
-        (entry as FileSystemFileEntry).file(resolve, reject);
-      });
-      files.push(file);
-    } else if (entry.isDirectory) {
-      const reader = (entry as FileSystemDirectoryEntry).createReader();
-      const readAll = async (): Promise<FileSystemEntry[]> => {
-        const all: FileSystemEntry[] = [];
-        while (true) {
-          const batch = await new Promise<FileSystemEntry[]>((resolve, reject) => {
-            reader.readEntries(resolve, reject);
-          });
-          if (batch.length === 0) break;
-          all.push(...batch);
-        }
-        return all;
-      };
-      const children = await readAll();
-      for (const child of children) {
-        await readEntry(child);
-      }
-    }
-  };
-
-  if (items.length > 0 && typeof items[0].webkitGetAsEntry === 'function') {
-    for (const item of items) {
-      const entry = item.webkitGetAsEntry();
-      if (entry) await readEntry(entry);
-    }
-    if (files.length > 0) return files;
-  }
-
-  return Array.from(dataTransfer.files || []);
 }
 
 function readLegalTabFromLocation(): LegalTab | null {
@@ -1528,6 +1488,7 @@ export default function App() {
                       if (dropTargetCardId === item.id) setDropTargetCardId(null);
                     }}
                     onDrop={(e) => {
+                      if (!e.dataTransfer.types.includes('application/x-deskconvert-card')) return;
                       e.preventDefault();
                       e.stopPropagation();
                       handleCardDrop(item.id);
