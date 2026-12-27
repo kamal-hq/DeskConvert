@@ -1,6 +1,8 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import type {
   AppSettings,
+  BgRemovalMode,
+  CropRect,
   ExportArtifact,
   HistoryEntry,
   ImageOutputFormat,
@@ -15,7 +17,14 @@ import {
   analyzeCompressionTarget,
   formatBytes,
   getFileStem,
+  normalizeCropRect,
 } from './engines/adapter';
+import {
+  BG_COLOR_PRESETS,
+  exportWebRemoveBg,
+  previewWebRemoveBg,
+  renderLiveWebBgPreview,
+} from './engines/bgEngine';
 import { getDesktopApi } from './engines/desktopEngine';
 import {
   buildWorkingPdfBytes,
@@ -28,12 +37,15 @@ import {
   getWebSource,
   ingestWebFiles,
   removeWebSource,
+  renderCroppedDataUrlFromImage,
+  renderUncroppedItemToCanvas,
   renderWebFullResPreview,
   runWebOcr,
   triggerBrowserDownload,
 } from './engines/webEngine';
 import { BrandMark, Icon, type IconName } from './components/Icons';
 import { collectDroppedFiles } from './utils/dropFiles';
+import { CropModal } from './components/CropModal';
 import { LegalModal, type LegalTab } from './components/LegalModal';
 import { DownloadDesktopModal, PreviewModal, SettingsModal } from './components/Modals';
 import { ToastStack } from './components/Toast';
@@ -53,6 +65,8 @@ const DEFAULT_SETTINGS: AppSettings = {
 
 const ALL_IMAGE_FORMATS: ImageOutputFormat[] = ['JPG', 'PNG', 'WEBP', 'BMP', 'TIFF'];
 
+const SIZE_PRESETS_KB = [20, 50, 100, 250] as const;
+
 const TOOL_ITEMS: Array<{ id: ToolMode; label: string; icon: IconName; badge?: string }> = [
   { id: 'pdf_to_image', label: 'To image', icon: 'image' },
   { id: 'image_to_pdf', label: 'To PDF', icon: 'file' },
@@ -60,6 +74,7 @@ const TOOL_ITEMS: Array<{ id: ToolMode; label: string; icon: IconName; badge?: s
   { id: 'split', label: 'Split', icon: 'scissors' },
   { id: 'batch_convert', label: 'Batch', icon: 'grid' },
   { id: 'ocr', label: 'OCR', icon: 'wand', badge: 'LOCAL' },
+  { id: 'remove_bg', label: 'Remove BG', icon: 'cutout', badge: 'LOCAL' },
 ];
 
 const QUICK_TOOL_CARDS: Array<{
@@ -74,6 +89,7 @@ const QUICK_TOOL_CARDS: Array<{
   { mode: 'split', title: 'Split & Extract', desc: 'Extract multi-page ranges, selected cards, or fixed N-page chunks', icon: 'scissors' },
   { mode: 'batch_convert', title: 'Universal Batch', desc: 'Bulk-convert entire folders of PDFs & images in one pass', icon: 'grid' },
   { mode: 'ocr', title: 'OCR Studio', desc: 'Turn scanned PDFs & images into searchable PDFs or plain text', icon: 'wand' },
+  { mode: 'remove_bg', title: 'Remove BG · Fill & ID Size', desc: 'Cut out backgrounds locally, fill passport blue/white/custom colors, and cap under 20 KB in one pass', icon: 'cutout' },
 ];
 
 function loadWebSettings(): AppSettings {
@@ -160,6 +176,28 @@ export default function App() {
   const [splitMode, setSplitMode] = useState<SplitOutputMode>('single');
   const [splitRanges, setSplitRanges] = useState<PageRange[]>([{ id: 'r1', from: 1, to: 1 }]);
   const [ocrMode, setOcrMode] = useState<OcrOutputMode>('searchable_pdf');
+  const [bgRemovalMode, setBgRemovalMode] = useState<BgRemovalMode>('ai');
+  const [bgColor, setBgColor] = useState<string>('#1E62B5');
+  const [bgTolerance, setBgTolerance] = useState<number>(32);
+  const [showOriginalPreview, setShowOriginalPreview] = useState(false);
+  const [liveBgPreview, setLiveBgPreview] = useState<{
+    key: string;
+    url: string;
+    outWidth?: number;
+    outHeight?: number;
+    estimatedBytes?: number;
+    formatLabel?: string;
+    error?: string;
+  } | null>(null);
+  const [liveBgLoading, setLiveBgLoading] = useState(false);
+  const [cropState, setCropState] = useState<{
+    index: number;
+    itemId: string;
+    title: string;
+    imageUrl: string;
+    initialCrop?: CropRect;
+  } | null>(null);
+  const requestedToolRef = useRef<ToolMode | null>(null);
 
   const [compressionEnabled, setCompressionEnabled] = useState(false);
   const [targetSizeValue, setTargetSizeValue] = useState('500');
@@ -431,7 +469,14 @@ export default function App() {
         if (res.items.length > 0) {
           setItems((prev) => {
             const combined = [...prev, ...res.items];
-            if (prev.length === 0) applySmartToolSelection(combined);
+            if (prev.length === 0) {
+              if (requestedToolRef.current) {
+                setToolMode(requestedToolRef.current);
+                requestedToolRef.current = null;
+              } else {
+                applySmartToolSelection(combined);
+              }
+            }
             return combined;
           });
           const refreshedHistory = await desktopApi.get_history();
@@ -478,7 +523,14 @@ export default function App() {
           if (res.items.length > 0) {
             setItems((prev) => {
               const combined = [...prev, ...res.items];
-              if (prev.length === 0) applySmartToolSelection(combined);
+              if (prev.length === 0) {
+                if (requestedToolRef.current) {
+                  setToolMode(requestedToolRef.current);
+                  requestedToolRef.current = null;
+                } else {
+                  applySmartToolSelection(combined);
+                }
+              }
               return combined;
             });
           }
@@ -495,7 +547,14 @@ export default function App() {
         if (res.items.length > 0) {
           setItems((prev) => {
             const combined = [...prev, ...res.items];
-            if (prev.length === 0) applySmartToolSelection(combined);
+            if (prev.length === 0) {
+              if (requestedToolRef.current) {
+                setToolMode(requestedToolRef.current);
+                requestedToolRef.current = null;
+              } else {
+                applySmartToolSelection(combined);
+              }
+            }
             return combined;
           });
           // Record every newly loaded unique source in local history
@@ -625,13 +684,13 @@ export default function App() {
           : await renderWebFullResPreview(item);
         setPreviewState({
           index,
-          title: `${item.fileName} — ${item.pageLabel}`,
+          title: `${item.fileName} · ${item.pageLabel}`,
           imageUrl,
         });
       } catch {
         setPreviewState({
           index,
-          title: `${item.fileName} — ${item.pageLabel}`,
+          title: `${item.fileName} · ${item.pageLabel}`,
           imageUrl: item.thumbnailUrl,
         });
       }
@@ -668,6 +727,267 @@ export default function App() {
     setDropTargetCardId(null);
   };
 
+  const handleSelectBgColor = (nextColor: string) => {
+    setBgColor(nextColor);
+    if (nextColor === 'transparent' && (imageFormat === 'JPG' || imageFormat === 'BMP')) {
+      setImageFormat('PNG');
+    }
+  };
+
+  const handleSelectSizePreset = (kb: number) => {
+    const alreadyExact = compressionEnabled && targetSizeUnit === 'KB' && Number(targetSizeValue) === kb;
+    if (alreadyExact) {
+      setCompressionEnabled(false);
+      return;
+    }
+    setCompressionEnabled(true);
+    setTargetSizeUnit('KB');
+    setTargetSizeValue(String(kb));
+    if (toolMode === 'remove_bg' && bgColor !== 'transparent' && imageFormat === 'PNG') {
+      setImageFormat('JPG');
+    }
+  };
+
+  const applyIdPhotoPreset = (preset: 'passport_blue' | 'white_id' | 'transparent_png') => {
+    if (preset === 'passport_blue') {
+      setBgColor('#1E62B5');
+      setImageFormat('JPG');
+      setCompressionEnabled(true);
+      setTargetSizeUnit('KB');
+      setTargetSizeValue('20');
+    } else if (preset === 'white_id') {
+      setBgColor('#FFFFFF');
+      setImageFormat('JPG');
+      setCompressionEnabled(true);
+      setTargetSizeUnit('KB');
+      setTargetSizeValue('20');
+    } else {
+      setBgColor('transparent');
+      setImageFormat('PNG');
+      setCompressionEnabled(false);
+    }
+    setShowOriginalPreview(false);
+  };
+
+  const openCropAt = useCallback(
+    async (index: number) => {
+      if (index < 0 || index >= items.length) return;
+      const item = items[index];
+      try {
+        let imageUrl: string;
+        if (desktopApi) {
+          imageUrl = await desktopApi.get_full_res_preview(item.sourceId, item.pageIndex);
+        } else {
+          const rawCanvas = await renderUncroppedItemToCanvas(item, 180);
+          imageUrl = rawCanvas.toDataURL('image/png');
+        }
+        setCropState({
+          index,
+          itemId: item.id,
+          title: item.kind === 'pdf' ? `${item.fileName} · ${item.pageLabel}` : item.fileName,
+          imageUrl,
+          initialCrop: item.crop,
+        });
+      } catch {
+        setCropState({
+          index,
+          itemId: item.id,
+          title: item.fileName,
+          imageUrl: item.originalThumbnailUrl || item.thumbnailUrl,
+          initialCrop: item.crop,
+        });
+      }
+    },
+    [desktopApi, items]
+  );
+
+  const handleApplyCrop = useCallback(
+    async (crop: CropRect | undefined, applyToAll: boolean) => {
+      if (!cropState) return;
+      const norm = normalizeCropRect(crop) ?? undefined;
+      const targetIds = applyToAll
+        ? new Set(activeTargets.map((t) => t.id))
+        : new Set([cropState.itemId]);
+
+      setCropState(null);
+      const updatedThumbs = new Map<string, string>();
+      await Promise.all(
+        items
+          .filter((it) => targetIds.has(it.id))
+          .map(async (it) => {
+            const baseThumb = it.originalThumbnailUrl || it.thumbnailUrl;
+            if (!norm) {
+              updatedThumbs.set(it.id, baseThumb);
+            } else {
+              try {
+                updatedThumbs.set(it.id, await renderCroppedDataUrlFromImage(baseThumb, norm, 280));
+              } catch {
+                updatedThumbs.set(it.id, baseThumb);
+              }
+            }
+          })
+      );
+
+      setItems((prev) =>
+        prev.map((it) =>
+          targetIds.has(it.id)
+            ? {
+                ...it,
+                crop: norm,
+                originalThumbnailUrl: it.originalThumbnailUrl || it.thumbnailUrl,
+                thumbnailUrl: updatedThumbs.get(it.id) || it.thumbnailUrl,
+              }
+            : it
+        )
+      );
+      pushToast(
+        'success',
+        norm ? 'Crop applied' : 'Crop reset',
+        applyToAll
+          ? `Updated ${targetIds.size} card${targetIds.size === 1 ? '' : 's'}.`
+          : 'Preview and downloads will use the updated frame.'
+      );
+    },
+    [activeTargets, cropState, items, pushToast]
+  );
+
+  const handleResetPrimaryCrop = useCallback(async () => {
+    const primary = activeTargets[0] ?? items[0];
+    if (!primary || !primary.crop) return;
+    const baseThumb = primary.originalThumbnailUrl || primary.thumbnailUrl;
+    setItems((prev) =>
+      prev.map((it) =>
+        it.id === primary.id
+          ? { ...it, crop: undefined, thumbnailUrl: baseThumb }
+          : it
+      )
+    );
+  }, [activeTargets, items]);
+
+  const primaryBgItem = toolMode === 'remove_bg' ? activeTargets[0] ?? items[0] ?? null : null;
+  const activeCompressionCap = compressionEnabled && targetCompressionBytes > 0 ? targetCompressionBytes : null;
+
+  useEffect(() => {
+    if (toolMode !== 'remove_bg' || !primaryBgItem) return;
+    const normCrop = normalizeCropRect(primaryBgItem.crop);
+    const cropKey = normCrop
+      ? `${normCrop.x.toFixed(3)}_${normCrop.y.toFixed(3)}_${normCrop.width.toFixed(3)}_${normCrop.height.toFixed(3)}`
+      : 'full';
+    const previewKey = `${primaryBgItem.id}:${cropKey}:${bgRemovalMode}:${bgRemovalMode === 'solid_color' ? bgTolerance : 'ai'}:${bgColor}:${imageFormat}:${activeCompressionCap ?? 0}`;
+
+    let cancelled = false;
+    const timer = window.setTimeout(async () => {
+      setLiveBgLoading(true);
+      try {
+        if (desktopApi) {
+          const url = await desktopApi.preview_remove_bg({
+            sourceId: primaryBgItem.sourceId,
+            pageIndex: primaryBgItem.pageIndex,
+            removalMode: bgRemovalMode,
+            bgColor,
+            tolerance: bgTolerance,
+            crop: primaryBgItem.crop,
+          });
+          if (!cancelled) {
+            setLiveBgPreview({
+              key: previewKey,
+              url,
+              formatLabel: imageFormat,
+            });
+          }
+        } else {
+          const res = await renderLiveWebBgPreview(primaryBgItem, {
+            removalMode: bgRemovalMode,
+            bgColor,
+            tolerance: bgTolerance,
+            format: imageFormat,
+            compressionBytes: activeCompressionCap,
+          });
+          if (!cancelled) {
+            setLiveBgPreview({
+              key: previewKey,
+              url: res.previewUrl,
+              outWidth: res.outWidth,
+              outHeight: res.outHeight,
+              estimatedBytes: res.estimatedBytes,
+              formatLabel: res.formatLabel,
+            });
+          }
+        }
+      } catch (err) {
+        if (!cancelled) {
+          setLiveBgPreview({
+            key: previewKey,
+            url: '',
+            error: err instanceof Error ? err.message : String(err),
+          });
+        }
+      } finally {
+        if (!cancelled) setLiveBgLoading(false);
+      }
+    }, 180);
+
+    return () => {
+      cancelled = true;
+      window.clearTimeout(timer);
+    };
+  }, [
+    activeCompressionCap,
+    bgColor,
+    bgRemovalMode,
+    bgTolerance,
+    desktopApi,
+    imageFormat,
+    primaryBgItem,
+    toolMode,
+  ]);
+
+  const handlePreviewRemoveBg = async () => {
+    if (items.length === 0 || processing) return;
+    const targetItem = activeTargets[0] ?? items[0];
+    const targetIdx = Math.max(0, items.findIndex((i) => i.id === targetItem.id));
+    setProcessing(true);
+    setProgressPct(20);
+    setProgressLabel(
+      bgRemovalMode === 'ai'
+        ? 'Generating local AI cutout preview…'
+        : 'Generating solid BG preview…'
+    );
+    try {
+      const imageUrl = desktopApi
+        ? await desktopApi.preview_remove_bg({
+            sourceId: targetItem.sourceId,
+            pageIndex: targetItem.pageIndex,
+            removalMode: bgRemovalMode,
+            bgColor,
+            tolerance: bgTolerance,
+            crop: targetItem.crop,
+          })
+        : await previewWebRemoveBg(
+            targetItem,
+            bgRemovalMode,
+            bgColor,
+            bgTolerance,
+            (pct, msg) => {
+              setProgressPct(pct);
+              setProgressLabel(msg);
+            }
+          );
+      const colorTag = bgColor === 'transparent' ? 'Transparent' : bgColor.toUpperCase();
+      setPreviewState({
+        index: targetIdx,
+        title: `${targetItem.fileName} · Cutout Preview (${colorTag})`,
+        imageUrl,
+      });
+    } catch (err) {
+      pushToast('error', 'Cutout preview failed', err instanceof Error ? err.message : String(err));
+    } finally {
+      setProcessing(false);
+      setProgressPct(0);
+      setProgressLabel('');
+    }
+  };
+
   const handleExecuteExport = useCallback(async () => {
     if (items.length === 0 || processing) return;
     const dpiVal = Math.max(72, Math.min(1200, Number(dpiOption) || 300));
@@ -679,7 +999,11 @@ export default function App() {
 
     try {
       if (desktopApi) {
-        const payloadItems = activeTargets.map((i) => ({ sourceId: i.sourceId, pageIndex: i.pageIndex }));
+        const payloadItems = activeTargets.map((i) => ({
+          sourceId: i.sourceId,
+          pageIndex: i.pageIndex,
+          crop: i.crop,
+        }));
         let result = null;
         if (toolMode === 'pdf_to_image') {
           result = await desktopApi.export_pdf_to_images({
@@ -707,7 +1031,7 @@ export default function App() {
           });
         } else if (toolMode === 'split') {
           result = await desktopApi.split_pdf({
-            items: items.map((i) => ({ sourceId: i.sourceId, pageIndex: i.pageIndex })),
+            items: items.map((i) => ({ sourceId: i.sourceId, pageIndex: i.pageIndex, crop: i.crop })),
             ranges: splitRanges,
             mode: splitMode,
             watermarkEnabled: settings.watermarkEnabled,
@@ -726,6 +1050,18 @@ export default function App() {
           result = await desktopApi.run_ocr({
             items: payloadItems,
             mode: ocrMode,
+          });
+        } else if (toolMode === 'remove_bg') {
+          result = await desktopApi.export_remove_bg({
+            items: payloadItems,
+            removalMode: bgRemovalMode,
+            bgColor,
+            tolerance: bgTolerance,
+            format: imageFormat,
+            dpi: dpiVal,
+            watermarkEnabled: false,
+            metadataAction: settings.metadataAction,
+            compressionBytes: compressionTarget,
           });
         }
         if (result) {
@@ -826,8 +1162,22 @@ export default function App() {
           compressionTarget,
           onProg
         );
-      } else {
+      } else if (toolMode === 'ocr') {
         out = await runWebOcr(items, ocrMode, onProg);
+      } else {
+        out = await exportWebRemoveBg(
+          items,
+          {
+            removalMode: bgRemovalMode,
+            bgColor,
+            tolerance: bgTolerance,
+            format: imageFormat,
+            dpi: dpiVal,
+            compressionBytes: compressionTarget,
+            watermarkEnabled: false,
+          },
+          onProg
+        );
       }
 
       triggerBrowserDownload(out.blob, out.fileName);
@@ -849,6 +1199,9 @@ export default function App() {
     }
   }, [
     activeTargets,
+    bgColor,
+    bgRemovalMode,
+    bgTolerance,
     compressionEnabled,
     desktopApi,
     dpiOption,
@@ -873,7 +1226,11 @@ export default function App() {
     setProgressLabel('Compressing locally…');
     try {
       if (desktopApi) {
-        const payloadItems = activeTargets.map((i) => ({ sourceId: i.sourceId, pageIndex: i.pageIndex }));
+        const payloadItems = activeTargets.map((i) => ({
+          sourceId: i.sourceId,
+          pageIndex: i.pageIndex,
+          crop: i.crop,
+        }));
         const res = hasPdf
           ? await desktopApi.merge_files({
               items: payloadItems,
@@ -902,7 +1259,8 @@ export default function App() {
         (p, msg) => {
           setProgressPct(p);
           setProgressLabel(msg);
-        }
+        },
+        imageFormat
       );
       triggerBrowserDownload(out.blob, out.fileName);
       pushToast('success', 'Compressed output ready', `${out.fileName} (${formatBytes(out.blob.size)})`, {
@@ -962,8 +1320,31 @@ export default function App() {
     if (toolMode === 'merge') return `Merge ${count} page${count === 1 ? '' : 's'}`;
     if (toolMode === 'split') return splitMode === 'single' ? 'Export split PDF' : 'Export split pages';
     if (toolMode === 'batch_convert') return `Batch convert ${count} item${count === 1 ? '' : 's'}`;
+    if (toolMode === 'remove_bg') {
+      const action = isDesktop ? 'Save' : 'Download';
+      if (count === 1) {
+        const cap =
+          compressionEnabled && targetCompressionBytes > 0
+            ? ` (< ${targetSizeValue} ${targetSizeUnit})`
+            : '';
+        return `${action} ${imageFormat}${cap}`;
+      }
+      return `${action} ${count} ${imageFormat} cutouts`;
+    }
     return ocrMode === 'searchable_pdf' ? `OCR ${count} page${count === 1 ? '' : 's'} → PDF` : `OCR ${count} page${count === 1 ? '' : 's'} → .txt`;
-  }, [activeTargets.length, ocrMode, pdfExportMode, splitMode, toolMode]);
+  }, [
+    activeTargets.length,
+    compressionEnabled,
+    imageFormat,
+    isDesktop,
+    ocrMode,
+    pdfExportMode,
+    splitMode,
+    targetCompressionBytes,
+    targetSizeUnit,
+    targetSizeValue,
+    toolMode,
+  ]);
 
   return (
     <main className={`app-shell ${settings.theme === 'light' ? 'light' : 'dark'}`}>
@@ -1151,7 +1532,7 @@ export default function App() {
             <span className="desktop-active-pill">
               <Icon name="check" size={13} />
               <span>Desktop App</span>
-              <small>v2.0.1</small>
+              <small>v2.1.0</small>
             </span>
           ) : (
             <button
@@ -1161,7 +1542,7 @@ export default function App() {
             >
               <Icon name="download" size={16} />
               <span>Desktop app</span>
-              <small>v2.0.1</small>
+              <small>v2.1.0</small>
             </button>
           )}
         </div>
@@ -1344,6 +1725,7 @@ export default function App() {
                     key={card.mode}
                     className="quick-tool-card"
                     onClick={() => {
+                      requestedToolRef.current = card.mode;
                       setToolMode(card.mode);
                       void handleBrowseClick('files');
                     }}
@@ -1374,7 +1756,7 @@ export default function App() {
               )}
 
               <footer className="studio-footer">
-                <span>DeskConvert v2.0.1 · 100% Local Processing</span>
+                <span>DeskConvert v2.1.0 · 100% Local Processing</span>
                 <nav aria-label="Footer legal links">
                   <a
                     href="/privacy"
@@ -1512,6 +1894,15 @@ export default function App() {
                     <div className="page-actions">
                       <button
                         type="button"
+                        title="Crop & frame"
+                        aria-label="Crop page or image"
+                        onClick={() => void openCropAt(idx)}
+                      >
+                        <Icon name="crop" size={14} />
+                      </button>
+                      <button
+                        type="button"
+                        title="Preview full resolution"
                         aria-label="Preview full resolution"
                         onClick={() => void openPreviewAt(idx)}
                       >
@@ -1519,6 +1910,7 @@ export default function App() {
                       </button>
                       <button
                         type="button"
+                        title="Delete"
                         aria-label="Delete page"
                         onClick={() => deleteCard(item.id)}
                       >
@@ -1527,6 +1919,19 @@ export default function App() {
                     </div>
                     <div className="paper" onClick={() => void openPreviewAt(idx)}>
                       <img src={item.thumbnailUrl} alt={item.pageLabel} loading="lazy" />
+                      {Boolean(normalizeCropRect(item.crop)) && (
+                        <button
+                          type="button"
+                          className="cropped-badge"
+                          title="Edit crop"
+                          onClick={(e) => {
+                            e.stopPropagation();
+                            void openCropAt(idx);
+                          }}
+                        >
+                          CROPPED
+                        </button>
+                      )}
                     </div>
                     <div className="page-meta">
                       <span title={`${item.fileName} (${item.pageLabel})`}>
@@ -1558,6 +1963,21 @@ export default function App() {
                   <Icon name="check" size={14} />{' '}
                   {selectedItems.length === items.length ? 'Deselect all' : 'Select all'}
                 </button>
+                <button
+                  type="button"
+                  onClick={() => {
+                    const target = activeTargets[0] ?? items[0];
+                    const idx = items.findIndex((i) => i.id === target?.id);
+                    if (idx >= 0) void openCropAt(idx);
+                  }}
+                >
+                  <Icon name="crop" size={14} /> Crop
+                </button>
+                {items.some((i) => i.kind === 'image') && toolMode !== 'remove_bg' && (
+                  <button type="button" onClick={() => setToolMode('remove_bg')}>
+                    <Icon name="cutout" size={14} /> Remove BG
+                  </button>
+                )}
                 <button type="button" disabled={!undoItem} onClick={handleUndoDelete}>
                   <Icon name="undo" size={14} /> Undo delete
                 </button>
@@ -1610,10 +2030,13 @@ export default function App() {
                 type="button"
                 key={t.id}
                 className={toolMode === t.id ? 'active' : ''}
-                onClick={() => setToolMode(t.id)}
+                onClick={() => {
+                  if (items.length === 0) requestedToolRef.current = t.id;
+                  setToolMode(t.id);
+                }}
               >
                 <Icon name={t.icon} size={17} />
-                <span>{t.label}</span>
+                <span>{t.id === 'remove_bg' ? 'Remove BG · Color & ID Photo' : t.label}</span>
                 {t.badge && <small>{t.badge}</small>}
               </button>
             ))}
@@ -1788,6 +2211,305 @@ export default function App() {
             </div>
           )}
 
+          {toolMode !== 'remove_bg' && items.length > 0 && (
+            <div className="form-section compact-crop-row">
+              <button
+                type="button"
+                className="soft-button"
+                style={{ width: '100%', justifyContent: 'center' }}
+                onClick={() => {
+                  const target = activeTargets[0] ?? items[0];
+                  const idx = items.findIndex((i) => i.id === target?.id);
+                  if (idx >= 0) void openCropAt(idx);
+                }}
+              >
+                <Icon name="crop" size={14} />{' '}
+                {normalizeCropRect((activeTargets[0] ?? items[0])?.crop)
+                  ? 'Edit Crop & Frame'
+                  : 'Crop & Frame'}
+              </button>
+            </div>
+          )}
+
+          {toolMode === 'remove_bg' && (
+            <>
+              <div className="form-section bg-presets-section">
+                <label>
+                  Quick presets <span>1-click setup</span>
+                </label>
+                <div className="bg-quick-presets">
+                  <button
+                    type="button"
+                    className={
+                      bgColor.toUpperCase() === '#1E62B5' &&
+                      imageFormat === 'JPG' &&
+                      compressionEnabled &&
+                      targetSizeUnit === 'KB' &&
+                      Number(targetSizeValue) === 20
+                        ? 'active'
+                        : ''
+                    }
+                    onClick={() => applyIdPhotoPreset('passport_blue')}
+                  >
+                    Passport Blue · &lt;20 KB
+                  </button>
+                  <button
+                    type="button"
+                    className={
+                      bgColor.toUpperCase() === '#FFFFFF' &&
+                      imageFormat === 'JPG' &&
+                      compressionEnabled &&
+                      targetSizeUnit === 'KB' &&
+                      Number(targetSizeValue) === 20
+                        ? 'active'
+                        : ''
+                    }
+                    onClick={() => applyIdPhotoPreset('white_id')}
+                  >
+                    White ID · &lt;20 KB
+                  </button>
+                  <button
+                    type="button"
+                    className={bgColor === 'transparent' && imageFormat === 'PNG' ? 'active' : ''}
+                    onClick={() => applyIdPhotoPreset('transparent_png')}
+                  >
+                    Transparent PNG
+                  </button>
+                </div>
+              </div>
+
+              <div className="form-section bg-live-section">
+                <div className="bg-live-header">
+                  <label>Live output preview</label>
+                  {primaryBgItem && (
+                    <div className="bg-toggle-pills">
+                      <button
+                        type="button"
+                        className={!showOriginalPreview ? 'active' : ''}
+                        onClick={() => setShowOriginalPreview(false)}
+                      >
+                        Result
+                      </button>
+                      <button
+                        type="button"
+                        className={showOriginalPreview ? 'active' : ''}
+                        onClick={() => setShowOriginalPreview(true)}
+                      >
+                        Original
+                      </button>
+                    </div>
+                  )}
+                </div>
+
+                {primaryBgItem ? (
+                  <>
+                    <div
+                      className={`bg-live-stage ${
+                        bgColor === 'transparent' && !showOriginalPreview ? 'checker' : ''
+                      }`}
+                    >
+                      {showOriginalPreview ? (
+                        <img
+                          src={primaryBgItem.thumbnailUrl}
+                          alt="Original preview"
+                        />
+                      ) : liveBgPreview?.url ? (
+                        <img
+                          src={liveBgPreview.url}
+                          alt="Background removal output preview"
+                        />
+                      ) : (
+                        <span className="bg-live-placeholder">
+                          {liveBgPreview?.error
+                            ? liveBgPreview.error
+                            : 'Preparing live cutout…'}
+                        </span>
+                      )}
+                      {liveBgLoading && !showOriginalPreview && (
+                        <div className="bg-live-busy">
+                          <span className="spinner" /> Updating…
+                        </div>
+                      )}
+                    </div>
+                    <div className="bg-live-stats">
+                      <span>
+                        {liveBgPreview?.formatLabel || imageFormat}
+                        {liveBgPreview?.outWidth && liveBgPreview?.outHeight
+                          ? ` · ${liveBgPreview.outWidth}×${liveBgPreview.outHeight} px`
+                          : ''}
+                        {liveBgPreview?.estimatedBytes
+                          ? ` · ~${formatBytes(liveBgPreview.estimatedBytes)}`
+                          : activeCompressionCap
+                            ? ` · Cap ${formatBytes(activeCompressionCap)}`
+                            : ''}
+                      </span>
+                      {activeTargets.length > 1 && <small>Card 1 of {activeTargets.length}</small>}
+                    </div>
+                    <div className="bg-live-actions">
+                      <button
+                        type="button"
+                        className="soft-button"
+                        onClick={() => {
+                          const idx = items.findIndex((i) => i.id === primaryBgItem.id);
+                          if (idx >= 0) void openCropAt(idx);
+                        }}
+                      >
+                        <Icon name="crop" size={13} />{' '}
+                        {normalizeCropRect(primaryBgItem.crop) ? 'Edit Crop' : 'Crop Photo'}
+                      </button>
+                      {normalizeCropRect(primaryBgItem.crop) && (
+                        <button
+                          type="button"
+                          className="soft-button"
+                          title="Reset crop to full image"
+                          onClick={() => void handleResetPrimaryCrop()}
+                        >
+                          <Icon name="undo" size={13} /> Reset
+                        </button>
+                      )}
+                      <button
+                        type="button"
+                        className="soft-button"
+                        disabled={processing}
+                        onClick={() => void handlePreviewRemoveBg()}
+                      >
+                        <Icon name="eye" size={13} /> Expand
+                      </button>
+                    </div>
+                  </>
+                ) : (
+                  <p className="bg-hint">
+                    Load a photo to see a live preview of your cutout, background color, and size before downloading.
+                  </p>
+                )}
+              </div>
+
+              <div className="form-section">
+                <label>
+                  1. Original background <span>Watermark off</span>
+                </label>
+                <div className="split-mode-toggle" style={{ marginBottom: bgRemovalMode === 'solid_color' ? 10 : 0 }}>
+                  <button
+                    type="button"
+                    className={bgRemovalMode === 'ai' ? 'active' : ''}
+                    onClick={() => setBgRemovalMode('ai')}
+                  >
+                    Any Photo (Auto AI)
+                  </button>
+                  <button
+                    type="button"
+                    className={bgRemovalMode === 'solid_color' ? 'active' : ''}
+                    onClick={() => setBgRemovalMode('solid_color')}
+                  >
+                    Plain / White BG (Fast)
+                  </button>
+                </div>
+                {bgRemovalMode === 'solid_color' ? (
+                  <div className="tolerance-row">
+                    <div>
+                      <span>Edge cleanup</span>
+                      <b>{bgTolerance}</b>
+                    </div>
+                    <input
+                      type="range"
+                      min={10}
+                      max={80}
+                      value={bgTolerance}
+                      aria-label="Solid background edge cleanup"
+                      onChange={(e) => setBgTolerance(Number(e.target.value))}
+                    />
+                  </div>
+                ) : (
+                  <p className="bg-hint">
+                    Cuts out rooms, outdoor scenes, or plain walls locally using U2-Netp. Zero uploads.
+                  </p>
+                )}
+              </div>
+
+              <div className="form-section">
+                <label>
+                  2. New background color{' '}
+                  <span>{bgColor === 'transparent' ? 'None (Alpha)' : bgColor.toUpperCase()}</span>
+                </label>
+                <div className="bg-named-grid">
+                  {BG_COLOR_PRESETS.map((preset) => {
+                    const isActive = bgColor.toLowerCase() === preset.value.toLowerCase();
+                    return (
+                      <button
+                        type="button"
+                        key={preset.id}
+                        className={`bg-named-tile ${isActive ? 'active' : ''}`}
+                        title={preset.label}
+                        onClick={() => {
+                          handleSelectBgColor(preset.value);
+                          setShowOriginalPreview(false);
+                        }}
+                      >
+                        <span
+                          className={`bg-chip ${preset.value === 'transparent' ? 'checker' : ''}`}
+                          style={preset.value === 'transparent' ? undefined : { background: preset.value }}
+                        />
+                        <small>{preset.shortLabel}</small>
+                      </button>
+                    );
+                  })}
+                  <label className="bg-named-tile custom-picker-tile" title="Pick custom color">
+                    <input
+                      type="color"
+                      value={bgColor === 'transparent' ? '#1E62B5' : bgColor}
+                      aria-label="Custom background color"
+                      onChange={(e) => {
+                        handleSelectBgColor(e.target.value.toUpperCase());
+                        setShowOriginalPreview(false);
+                      }}
+                    />
+                    <span
+                      className="bg-chip"
+                      style={{
+                        background:
+                          bgColor === 'transparent'
+                            ? 'conic-gradient(#e65c5c, #e6c65c, #5cc48c, #5c8de6, #c65ce6, #e65c5c)'
+                            : bgColor,
+                      }}
+                    />
+                    <small>Custom</small>
+                  </label>
+                </div>
+              </div>
+
+              <div className="form-section">
+                <label>
+                  3. Format{' '}
+                  <span>
+                    {bgColor === 'transparent' && (imageFormat === 'JPG' || imageFormat === 'BMP')
+                      ? 'White fill used'
+                      : 'All 5 formats'}
+                  </span>
+                </label>
+                <div
+                  className="format-options"
+                  style={{ gridTemplateColumns: 'repeat(5, 1fr)' }}
+                >
+                  {ALL_IMAGE_FORMATS.map((fmt) => (
+                    <button
+                      type="button"
+                      key={fmt}
+                      className={imageFormat === fmt ? 'active' : ''}
+                      onClick={() => {
+                        setImageFormat(fmt);
+                        if ((fmt === 'JPG' || fmt === 'BMP') && bgColor === 'transparent') {
+                          setBgColor('#FFFFFF');
+                        }
+                      }}
+                    >
+                      {fmt}
+                    </button>
+                  ))}
+                </div>
+              </div>
+            </>
+          )}
+
           {toolMode === 'ocr' && (
             <div className="form-section">
               <label>
@@ -1815,17 +2537,33 @@ export default function App() {
           <div className="form-section compression-card">
             <div className="section-row">
               <div>
-                <label>Smart compression</label>
-                <p>Target an exact KB / MB output cap</p>
+                <label>File size limit</label>
+                <p>One-click cap · auto-resizes to stay sharp</p>
               </div>
               <button
                 type="button"
                 className={`switch ${compressionEnabled ? 'on' : ''}`}
-                aria-label="Toggle smart compression"
+                aria-label="Toggle file size limit"
                 onClick={() => setCompressionEnabled((v) => !v)}
               >
                 <span />
               </button>
+            </div>
+            <div className="size-preset-row" role="group" aria-label="Target size presets">
+              {SIZE_PRESETS_KB.map((kb) => {
+                const isActive =
+                  compressionEnabled && targetSizeUnit === 'KB' && Number(targetSizeValue) === kb;
+                return (
+                  <button
+                    type="button"
+                    key={kb}
+                    className={isActive ? 'active' : ''}
+                    onClick={() => handleSelectSizePreset(kb)}
+                  >
+                    &lt; {kb} KB
+                  </button>
+                );
+              })}
             </div>
             {compressionEnabled && (
               <>
@@ -1868,20 +2606,26 @@ export default function App() {
                       <small>{formatBytes(totalEstimatedInputBytes)} now</small>
                     </div>
                   </>
+                ) : toolMode === 'remove_bg' && targetCompressionBytes > 0 ? (
+                  <p className="bg-hint" style={{ marginTop: 8 }}>
+                    Size cap active · export will stay under {formatBytes(targetCompressionBytes)}.
+                  </p>
                 ) : (
                   <p className="compression-warn">
                     Set target at least 10% smaller than {formatBytes(totalEstimatedInputBytes || 1024)}.
                   </p>
                 )}
-                <button
-                  type="button"
-                  className="soft-button"
-                  disabled={items.length === 0 || processing || !compressionEstimate}
-                  style={{ width: '100%', justifyContent: 'center', marginTop: 10 }}
-                  onClick={() => void handleDirectCompress()}
-                >
-                  <Icon name="compress" size={14} /> Compress &amp; Save ({activeTargets.length})
-                </button>
+                {toolMode !== 'remove_bg' && (
+                  <button
+                    type="button"
+                    className="soft-button"
+                    disabled={items.length === 0 || processing || !compressionEstimate}
+                    style={{ width: '100%', justifyContent: 'center', marginTop: 10 }}
+                    onClick={() => void handleDirectCompress()}
+                  >
+                    <Icon name="compress" size={14} /> Compress &amp; Save ({activeTargets.length})
+                  </button>
+                )}
               </>
             )}
           </div>
@@ -1901,8 +2645,12 @@ export default function App() {
                 <Icon name="wand" size={16} />
                 <b>Watermark</b>
               </span>
-              <small className={settings.watermarkEnabled ? 'safe' : ''}>
-                {settings.watermarkEnabled ? 'On' : 'Off'}
+              <small className={toolMode === 'remove_bg' || toolMode === 'ocr' ? '' : settings.watermarkEnabled ? 'safe' : ''}>
+                {toolMode === 'remove_bg' || toolMode === 'ocr'
+                  ? 'Excluded'
+                  : settings.watermarkEnabled
+                    ? 'On'
+                    : 'Off'}
               </small>
               <Icon name="chevron" size={14} />
             </button>
@@ -1931,7 +2679,7 @@ export default function App() {
             <div className="export-summary">
               <span>
                 {activeTargets.length} of {items.length} card{items.length === 1 ? '' : 's'} ·{' '}
-                {toolMode === 'pdf_to_image' || toolMode === 'batch_convert'
+                {toolMode === 'pdf_to_image' || toolMode === 'batch_convert' || toolMode === 'remove_bg'
                   ? imageFormat
                   : toolMode === 'ocr' && ocrMode === 'text_file'
                     ? 'TXT'
@@ -1968,6 +2716,17 @@ export default function App() {
           </div>
         </aside>
       </section>
+
+      {cropState && (
+        <CropModal
+          title={cropState.title}
+          imageUrl={cropState.imageUrl}
+          initialCrop={cropState.initialCrop}
+          totalTargetCount={activeTargets.length}
+          onApply={(crop, applyToAll) => void handleApplyCrop(crop, applyToAll)}
+          onClose={() => setCropState(null)}
+        />
+      )}
 
       {previewState && (
         <PreviewModal

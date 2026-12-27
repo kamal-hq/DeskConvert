@@ -95,6 +95,61 @@ def test_desktop_bridge_workflows(tmp_path):
         })
         assert batch_out is not None
         assert batch_out["artifacts"][0]["fileName"].endswith(".webp")
+
+        # Background removal preview & export (Solid BG Swap + sub-20 KB JPG)
+        bg_preview = bridge.preview_remove_bg({
+            "sourceId": dropped["items"][0]["sourceId"],
+            "pageIndex": 0,
+            "removalMode": "solid_color",
+            "bgColor": "#1E62B5",
+            "tolerance": 32,
+        })
+        assert bg_preview.startswith("data:image/png;base64,")
+
+        bg_export = bridge.export_remove_bg({
+            "items": [
+                {
+                    "sourceId": dropped["items"][0]["sourceId"],
+                    "pageIndex": 0,
+                    "crop": {"x": 0.1, "y": 0.1, "width": 0.5, "height": 0.6},
+                }
+            ],
+            "removalMode": "solid_color",
+            "bgColor": "#1E62B5",
+            "tolerance": 32,
+            "format": "JPG",
+            "dpi": 300,
+            "watermarkEnabled": False,
+            "metadataAction": "strip",
+            "compressionBytes": 20 * 1024,
+        })
+        assert bg_export is not None
+        assert bg_export["outputCount"] == 1
+        bg_path = bg_export["artifacts"][0]["savedPath"]
+        assert os.path.isfile(bg_path) and os.path.getsize(bg_path) <= 20 * 1024
+        with Image.open(bg_path) as cropped_out:
+            # Original image was 200x150 -> crop 0.5 x 0.6 yields 100x90
+            assert cropped_out.size == (100, 90)
+
+        # Cropped PDF page export honors normalized crop rectangle
+        cropped_pdf_imgs = bridge.export_pdf_to_images({
+            "items": [
+                {
+                    "sourceId": staged["items"][0]["sourceId"],
+                    "pageIndex": 0,
+                    "crop": {"x": 0.0, "y": 0.0, "width": 0.5, "height": 0.5},
+                }
+            ],
+            "format": "PNG",
+            "dpi": 72,
+            "watermarkEnabled": False,
+            "metadataAction": "strip",
+        })
+        assert cropped_pdf_imgs is not None and cropped_pdf_imgs["outputCount"] == 1
+        with Image.open(cropped_pdf_imgs["artifacts"][0]["savedPath"]) as pdf_crop_img:
+            # Original PDF page was 300x400 pt @ 72 DPI -> 50% crop yields ~150x200 px
+            assert abs(pdf_crop_img.size[0] - 150) <= 2
+            assert abs(pdf_crop_img.size[1] - 200) <= 2
     finally:
         bridge.cleanup()
 

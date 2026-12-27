@@ -27,11 +27,13 @@ DeskConvert v2.0 is a **privacy-first, dual-platform PDF and Image Studio** engi
 │ • pdf-lib: merge, split, img→pdf,  │    │ • desktop/bridge.py (JS ↔ Python)  │
 │   metadata, PDF watermarking       │    │ • core/pdf_engine.py (PyMuPDF)     │
 │ • pdfjs-dist: thumbnails, preview, │    │ • core/image_engine.py (Pillow)    │
-│   PDF→image (72–600 DPI)           │    │ • core/compression.py (target size)│
-│ • Canvas: image convert/compress   │    │ • core/ocr_engine.py (Tesseract +  │
-│ • tesseract.js: browser OCR worker │    │   bundled Poppler binaries)        │
-│ • jszip: multi-file ZIP downloads  │    │ • core/cache_manager.py (OS temp)  │
-│ • localStorage: settings & history │    │ • utils/settings.py (%APPDATA%)    │
+│   PDF→image (72–600 DPI)           │    │ • core/bg_engine.py (ONNX/Pillow)  │
+│ • Canvas: image convert/compress   │    │ • core/compression.py (target size)│
+│ • onnxruntime-web + u2netp.onnx:   │    │ • core/ocr_engine.py (Tesseract +  │
+│   local BG cutout & solid BG swap  │    │   bundled Poppler binaries)        │
+│ • tesseract.js: browser OCR worker │    │ • core/cache_manager.py (OS temp)  │
+│ • jszip: multi-file ZIP downloads  │    │ • utils/settings.py (%APPDATA%)    │
+│ • localStorage: settings & history │    │                                    │
 └────────────────────────────────────┘    └────────────────────────────────────┘
 ```
 

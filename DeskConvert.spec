@@ -1,11 +1,13 @@
 # -*- mode: python ; coding: utf-8 -*-
+from PyInstaller.utils.hooks import collect_dynamic_libs
 
 block_cipher = None
+onnx_binaries = collect_dynamic_libs('onnxruntime')
 
 a = Analysis(
     ['desktop/main.py'],
     pathex=['.'],
-    binaries=[],
+    binaries=onnx_binaries,
     datas=[
         ('dist_web', 'dist_web'),
         ('assets', 'assets'),
@@ -24,7 +26,13 @@ a = Analysis(
         'PIL.Image',
         'PIL.ImageDraw',
         'PIL.ImageFont',
+        'PIL.ImageFilter',
         'PIL.ExifTags',
+        'numpy',
+        'onnxruntime',
+        'onnxruntime.capi',
+        'onnxruntime.capi._pybind_state',
+        'onnxruntime.capi.onnxruntime_pybind11_state',
         'pdf2image',
         'pytesseract',
         'statistics',
@@ -38,9 +46,25 @@ a = Analysis(
         'PyQt6',
         'tkinter',
         'matplotlib',
-        'numpy',
         'pandas',
         'scipy',
+        'torch',
+        'torchvision',
+        'torchaudio',
+        'llvmlite',
+        'numba',
+        'pyarrow',
+        'sklearn',
+        'sympy',
+        'transformers',
+        'onnx',
+        'cv2',
+        'onnxruntime.transformers',
+        'onnxruntime.quantization',
+        'onnxruntime.tools',
+        'numpy.f2py',
+        'numpy.testing',
+        'pytest',
         'IPython',
         'jupyter',
         'notebook',

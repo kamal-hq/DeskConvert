@@ -4,6 +4,7 @@ import * as pdfjsLib from 'pdfjs-dist';
 import pdfjsWorkerUrl from 'pdfjs-dist/build/pdf.worker.min.mjs?url';
 import { createWorker } from 'tesseract.js';
 import type {
+  CropRect,
   ImageOutputFormat,
   MetadataAction,
   OcrOutputMode,
@@ -14,9 +15,11 @@ import type {
 import {
   WATERMARK_TEXT,
   WEB_MAX_PDF_PAGES,
+  cropPixelBounds,
   expandRangesToZeroBasedIndices,
   getFileStem,
   isPdfName,
+  normalizeCropRect,
   normalizePageRanges,
   validateCanvasDimensions,
   validateWebFileLimits,
@@ -99,7 +102,10 @@ async function imageBytesToCanvas(bytes: Uint8Array, mimeHint = 'image/png'): Pr
   }
 }
 
-async function renderItemToCanvas(item: StoryboardItem, dpi = 300): Promise<HTMLCanvasElement> {
+export async function renderUncroppedItemToCanvas(
+  item: StoryboardItem,
+  dpi = 300
+): Promise<HTMLCanvasElement> {
   const src = sourceStore.get(item.sourceId);
   if (!src) throw new Error(`Source data missing for ${item.fileName}`);
   if (src.kind === 'pdf') {
@@ -108,7 +114,72 @@ async function renderItemToCanvas(item: StoryboardItem, dpi = 300): Promise<HTML
   return imageBytesToCanvas(src.bytes);
 }
 
-function drawCanvasWatermark(canvas: HTMLCanvasElement): void {
+export async function renderItemToCanvas(
+  item: StoryboardItem,
+  dpi = 300
+): Promise<HTMLCanvasElement> {
+  const rawCanvas = await renderUncroppedItemToCanvas(item, dpi);
+  const norm = normalizeCropRect(item.crop);
+  if (!norm) return rawCanvas;
+  const bounds = cropPixelBounds(rawCanvas.width, rawCanvas.height, norm);
+  const cropped = document.createElement('canvas');
+  cropped.width = bounds.width;
+  cropped.height = bounds.height;
+  const cctx = cropped.getContext('2d');
+  if (!cctx) throw new Error('Canvas 2D context unavailable.');
+  cctx.drawImage(
+    rawCanvas,
+    bounds.left,
+    bounds.top,
+    bounds.width,
+    bounds.height,
+    0,
+    0,
+    bounds.width,
+    bounds.height
+  );
+  return cropped;
+}
+
+export async function renderCroppedDataUrlFromImage(
+  imageUrl: string,
+  crop?: CropRect | null,
+  maxThumbWidth = 280
+): Promise<string> {
+  const norm = normalizeCropRect(crop);
+  if (!norm) return imageUrl;
+
+  const img = await new Promise<HTMLImageElement>((resolve, reject) => {
+    const el = new Image();
+    el.onload = () => resolve(el);
+    el.onerror = () => reject(new Error('Failed to load thumbnail for cropping.'));
+    el.src = imageUrl;
+  });
+
+  const bounds = cropPixelBounds(img.naturalWidth || img.width, img.naturalHeight || img.height, norm);
+  const scale = Math.min(1, maxThumbWidth / Math.max(1, bounds.width));
+  const canvas = document.createElement('canvas');
+  canvas.width = Math.max(1, Math.round(bounds.width * scale));
+  canvas.height = Math.max(1, Math.round(bounds.height * scale));
+  const ctx = canvas.getContext('2d');
+  if (!ctx) return imageUrl;
+  ctx.imageSmoothingEnabled = true;
+  ctx.imageSmoothingQuality = 'high';
+  ctx.drawImage(
+    img,
+    bounds.left,
+    bounds.top,
+    bounds.width,
+    bounds.height,
+    0,
+    0,
+    canvas.width,
+    canvas.height
+  );
+  return canvas.toDataURL('image/png');
+}
+
+export function drawCanvasWatermark(canvas: HTMLCanvasElement): void {
   const ctx = canvas.getContext('2d');
   if (!ctx) return;
   const fontSize = Math.max(11, Math.round(canvas.width * 0.014));
@@ -215,7 +286,7 @@ function encodeCanvasToTiff(canvas: HTMLCanvasElement): Blob {
   return new Blob([buf], { type: 'image/tiff' });
 }
 
-async function canvasToBlob(
+export async function canvasToBlob(
   canvas: HTMLCanvasElement,
   format: ImageOutputFormat,
   quality = 0.92
@@ -258,7 +329,7 @@ async function canvasToBlob(
   return { blob, ext, mime };
 }
 
-async function compressCanvasToTarget(
+export async function compressCanvasToTarget(
   canvas: HTMLCanvasElement,
   format: ImageOutputFormat,
   targetBytes: number | null
@@ -267,36 +338,95 @@ async function compressCanvasToTarget(
     return canvasToBlob(canvas, format, 0.92);
   }
 
+  const effectiveTarget = Math.min(targetBytes, Math.max(1024, Math.floor(targetBytes * 0.98)));
+
   if (format === 'JPG' || format === 'WEBP') {
-    let low = 5;
-    let high = 95;
-    let best: { blob: Blob; ext: string; mime: string } | null = null;
+    const scales = [1.0, 0.85, 0.72, 0.6, 0.5, 0.4, 0.32, 0.25, 0.2, 0.15];
+    let smallestValidCanvas = canvas;
+
+    for (const scale of scales) {
+      let candCanvas = canvas;
+      if (scale < 1.0) {
+        const nw = Math.max(1, Math.round(canvas.width * scale));
+        const nh = Math.max(1, Math.round(canvas.height * scale));
+        if (Math.min(nw, nh) < 80) continue;
+        candCanvas = document.createElement('canvas');
+        candCanvas.width = nw;
+        candCanvas.height = nh;
+        const cctx = candCanvas.getContext('2d');
+        if (cctx) {
+          cctx.imageSmoothingEnabled = true;
+          cctx.imageSmoothingQuality = 'high';
+          cctx.drawImage(canvas, 0, 0, nw, nh);
+        }
+      }
+      smallestValidCanvas = candCanvas;
+
+      let low = 38;
+      let high = 92;
+      let scaleBest: { blob: Blob; ext: string; mime: string } | null = null;
+      while (low <= high) {
+        const mid = Math.floor((low + high) / 2);
+        const res = await canvasToBlob(candCanvas, format, mid / 100);
+        if (res.blob.size <= effectiveTarget) {
+          scaleBest = res;
+          low = mid + 1;
+        } else {
+          high = mid - 1;
+        }
+      }
+      if (scaleBest) return scaleBest;
+    }
+
+    // Fallback: drop quality below 38 at smallest valid canvas (min side >= 64 px when original allows)
+    const minOrig = Math.min(canvas.width, canvas.height);
+    if (minOrig >= 64 && Math.min(smallestValidCanvas.width, smallestValidCanvas.height) > 64) {
+      const ratio = 64 / minOrig;
+      const fbCanvas = document.createElement('canvas');
+      fbCanvas.width = Math.max(64, Math.round(canvas.width * ratio));
+      fbCanvas.height = Math.max(64, Math.round(canvas.height * ratio));
+      const fctx = fbCanvas.getContext('2d');
+      if (fctx) {
+        fctx.imageSmoothingEnabled = true;
+        fctx.imageSmoothingQuality = 'high';
+        fctx.drawImage(canvas, 0, 0, fbCanvas.width, fbCanvas.height);
+        smallestValidCanvas = fbCanvas;
+      }
+    }
+
+    let low = 8;
+    let high = 37;
+    let fbBest: { blob: Blob; ext: string; mime: string } | null = null;
     while (low <= high) {
       const mid = Math.floor((low + high) / 2);
-      const res = await canvasToBlob(canvas, format, mid / 100);
+      const res = await canvasToBlob(smallestValidCanvas, format, mid / 100);
       if (res.blob.size <= targetBytes) {
-        best = res;
+        fbBest = res;
         low = mid + 1;
       } else {
         high = mid - 1;
       }
     }
-    return best ?? canvasToBlob(canvas, format, 0.08);
+    return fbBest ?? canvasToBlob(smallestValidCanvas, format, 0.08);
   }
 
   // PNG: try original, then progressive downscale if targetBytes is strict
   const base = await canvasToBlob(canvas, 'PNG');
-  if (base.blob.size <= targetBytes) return base;
+  if (base.blob.size <= effectiveTarget) return base;
   let best = base;
-  for (const scale of [0.85, 0.7, 0.55, 0.4]) {
+  for (const scale of [0.85, 0.7, 0.55, 0.4, 0.3, 0.22]) {
     const scaled = document.createElement('canvas');
     scaled.width = Math.max(32, Math.round(canvas.width * scale));
     scaled.height = Math.max(32, Math.round(canvas.height * scale));
     const sctx = scaled.getContext('2d');
-    sctx?.drawImage(canvas, 0, 0, scaled.width, scaled.height);
+    if (sctx) {
+      sctx.imageSmoothingEnabled = true;
+      sctx.imageSmoothingQuality = 'high';
+      sctx.drawImage(canvas, 0, 0, scaled.width, scaled.height);
+    }
     const cand = await canvasToBlob(scaled, 'PNG');
-    best = cand;
-    if (cand.blob.size <= targetBytes) break;
+    if (cand.blob.size < best.blob.size) best = cand;
+    if (cand.blob.size <= effectiveTarget) return cand;
   }
   return best;
 }
@@ -410,6 +540,7 @@ export async function ingestWebFiles(files: File[]): Promise<{
             ctx.fillRect(0, 0, canvas.width, canvas.height);
             await page.render({ canvasContext: ctx, viewport: vp }).promise;
           }
+          const thumbUrl = canvas.toDataURL('image/png');
           items.push({
             id: makeId('item'),
             sourceId,
@@ -417,7 +548,8 @@ export async function ingestWebFiles(files: File[]): Promise<{
             kind: 'pdf',
             pageIndex: i,
             pageLabel: `Page ${i + 1}`,
-            thumbnailUrl: canvas.toDataURL('image/png'),
+            thumbnailUrl: thumbUrl,
+            originalThumbnailUrl: thumbUrl,
             sizeBytes: file.size,
             selected: false,
           });
@@ -442,6 +574,7 @@ export async function ingestWebFiles(files: File[]): Promise<{
       thumb.height = Math.max(1, Math.round(canvas.height * ratio));
       const tctx = thumb.getContext('2d');
       tctx?.drawImage(canvas, 0, 0, thumb.width, thumb.height);
+      const thumbUrl = thumb.toDataURL('image/png');
       items.push({
         id: makeId('item'),
         sourceId,
@@ -449,7 +582,8 @@ export async function ingestWebFiles(files: File[]): Promise<{
         kind: 'image',
         pageIndex: 0,
         pageLabel: name,
-        thumbnailUrl: thumb.toDataURL('image/png'),
+        thumbnailUrl: thumbUrl,
+        originalThumbnailUrl: thumbUrl,
         sizeBytes: file.size,
         selected: false,
       });
@@ -478,11 +612,8 @@ export async function buildWorkingPdfBytes(
   const imageWidths: number[] = [];
   for (const item of items) {
     if (item.kind === 'image') {
-      const src = sourceStore.get(item.sourceId);
-      if (src) {
-        const canvas = await imageBytesToCanvas(src.bytes);
-        imageWidths.push((canvas.width / 96) * 72);
-      }
+      const canvas = await renderItemToCanvas(item, 300);
+      imageWidths.push((canvas.width / 96) * 72);
     }
   }
   imageWidths.sort((a, b) => a - b);
@@ -504,9 +635,19 @@ export async function buildWorkingPdfBytes(
         loadedPdfs.set(src.sourceId, srcPdf);
       }
       const [copied] = await outDoc.copyPages(srcPdf, [item.pageIndex]);
+      const normCrop = normalizeCropRect(item.crop);
+      if (normCrop) {
+        const { width: origW, height: origH } = copied.getSize();
+        const pdfX = origW * normCrop.x;
+        const pdfY = origH * (1 - normCrop.y - normCrop.height);
+        const pdfW = origW * normCrop.width;
+        const pdfH = origH * normCrop.height;
+        copied.setCropBox(pdfX, pdfY, pdfW, pdfH);
+        copied.setMediaBox(pdfX, pdfY, pdfW, pdfH);
+      }
       outDoc.addPage(copied);
     } else {
-      const canvas = await imageBytesToCanvas(src.bytes);
+      const canvas = await renderItemToCanvas(item, 300);
       const { blob } = await canvasToBlob(canvas, 'PNG');
       const pngBytes = new Uint8Array(await blob.arrayBuffer());
       const embedded = await outDoc.embedPng(pngBytes);
@@ -754,7 +895,8 @@ export async function compressWebTarget(
   targetBytes: number,
   watermarkEnabled: boolean,
   metadataAction: MetadataAction,
-  onProgress?: (pct: number, msg: string) => void
+  onProgress?: (pct: number, msg: string) => void,
+  outputFormat?: ImageOutputFormat
 ): Promise<{ fileName: string; blob: Blob; mimeType: string }> {
   if (items.length === 0) throw new Error('No file loaded to compress.');
   const selected = items.filter((i) => i.selected);
@@ -775,7 +917,7 @@ export async function compressWebTarget(
       if (watermarkEnabled) drawCanvasWatermark(canvas);
       const isWebp = item.fileName.toLowerCase().endsWith('.webp');
       const isPng = item.fileName.toLowerCase().endsWith('.png');
-      const fmt: ImageOutputFormat = isWebp ? 'WEBP' : isPng ? 'PNG' : 'JPG';
+      const fmt: ImageOutputFormat = outputFormat ?? (isWebp ? 'WEBP' : isPng ? 'PNG' : 'JPG');
       const { blob, ext, mime } = await compressCanvasToTarget(canvas, fmt, targetBytes);
       const stem = getFileStem(item.fileName);
       let candidate = `${stem}_compressed.${ext}`;

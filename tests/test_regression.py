@@ -165,7 +165,7 @@ def test_js_api_end_to_end_normal_flows_and_boundary_rejections(tmp_path, monkey
     try:
         # 1. App info & settings (camelCase + snake_case + clamping + rejection)
         info = js_api.get_app_info()
-        assert info["isDesktop"] is True and info["version"] == "2.0.1"
+        assert info["isDesktop"] is True and info["version"] == "2.1.0"
 
         saved = js_api.save_settings({
             "defaultOutputDirectory": str(out_dir),
@@ -331,6 +331,39 @@ def test_js_api_end_to_end_normal_flows_and_boundary_rejections(tmp_path, monkey
             "mode": "searchable_pdf",
         })
         assert ocr_pdf is not None and ocr_pdf["artifacts"][0]["fileName"].endswith(".pdf")
+
+        # 8b. Remove BG preview & export (Solid BG Swap + sub-20 KB JPG + invalid hex rejected)
+        bg_prev = js_api.preview_remove_bg({
+            "sourceId": img_item["sourceId"],
+            "pageIndex": 0,
+            "removalMode": "solid_color",
+            "bgColor": "#1E62B5",
+            "tolerance": 32,
+        })
+        assert bg_prev.startswith("data:image/png;base64,")
+
+        bg_exp = js_api.export_remove_bg({
+            "items": [{"sourceId": img_item["sourceId"], "pageIndex": 0}],
+            "removalMode": "solid_color",
+            "bgColor": "#1E62B5",
+            "tolerance": 32,
+            "format": "JPG",
+            "dpi": 300,
+            "watermarkEnabled": False,
+            "metadataAction": "strip",
+            "compressionBytes": 20 * 1024,
+        })
+        assert bg_exp is not None and bg_exp["outputCount"] == 1
+        assert bg_exp["artifacts"][0]["sizeBytes"] <= 20 * 1024
+
+        with pytest.raises(ValueError, match="Invalid background color"):
+            js_api.preview_remove_bg({
+                "sourceId": img_item["sourceId"],
+                "pageIndex": 0,
+                "removalMode": "solid_color",
+                "bgColor": "javascript:alert(1)",
+                "tolerance": 32,
+            })
 
         # 9. Drag-and-drop base64 staging: normal + Windows reserved names + bad base64
         png_b64 = base64.b64encode(Path(img1).read_bytes()).decode("ascii")

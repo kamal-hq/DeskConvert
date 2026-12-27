@@ -167,12 +167,17 @@ export function LegalModal({
                   privacy policy.
                 </li>
                 <li>
-                  <b>jsDelivr CDN (Web OCR Only):</b> Only when you run <b>OCR</b> in the Web
-                  Studio, <code>tesseract.js</code> downloads its open-source WebAssembly worker and
-                  English language model (<code>eng.traineddata.gz</code>) from{' '}
-                  <code>cdn.jsdelivr.net</code> and caches them locally in your browser&apos;s
-                  IndexedDB. <b>No document content or extracted text is sent to jsDelivr.</b> In
-                  the Windows Desktop app, OCR runs completely offline via bundled Tesseract.
+                  <b>jsDelivr CDN (Web OCR &amp; AI Background Removal Only):</b> Only when you run{' '}
+                  <b>OCR</b> in the Web Studio, <code>tesseract.js</code> downloads its open-source
+                  WebAssembly worker and English language model (<code>eng.traineddata.gz</code>)
+                  from <code>cdn.jsdelivr.net</code> and caches them locally in your browser&apos;s
+                  IndexedDB. Only when you run <b>AI Cutout</b> in <b>Remove BG</b> on the Web
+                  Studio, <code>onnxruntime-web</code> downloads its WebAssembly runtime from{' '}
+                  <code>cdn.jsdelivr.net</code> while the <code>u2netp.onnx</code> model loads
+                  from same-origin <code>/models/u2netp.onnx</code>. <b>Solid BG Swap</b> requires
+                  zero external fetches. <b>No image or document content is ever sent to jsDelivr.</b>{' '}
+                  In the Windows Desktop app, both OCR and AI background removal run completely
+                  offline.
                 </li>
                 <li>
                   <b>GitHub Releases (Optional Outbound Link):</b> Contacted only if you explicitly
@@ -298,7 +303,7 @@ export function LegalModal({
           {activeTab === 'licenses' && (
             <>
               <p className="legal-meta">
-                DeskConvert v2.0.1 · Source License: <b>MIT</b> · Copyright © 2026 Muhammad Kamal
+                DeskConvert v2.1.0 · Source License: <b>MIT</b> · Copyright © 2026 Muhammad Kamal
               </p>
 
               <h3>DeskConvert Licensing</h3>
@@ -338,6 +343,13 @@ export function LegalModal({
                   License 2.0
                 </li>
                 <li>
+                  <b>ONNX Runtime Web</b> (1.21.0) — MIT License
+                </li>
+                <li>
+                  <b>U2-Netp ONNX Model</b> (<code>u2netp.onnx</code>, from{' '}
+                  <code>xuebinqin/U-2-Net</code>) — Apache License 2.0
+                </li>
+                <li>
                   <b>Fontsource Manrope &amp; DM Mono</b> (5.3.0) — SIL Open Font License 1.1
                 </li>
               </ul>
@@ -356,6 +368,10 @@ export function LegalModal({
                 </li>
                 <li>
                   <b>Pillow</b> (13.0.0) — MIT-CMU License
+                </li>
+                <li>
+                  <b>ONNX Runtime</b> (<code>onnxruntime</code>) — MIT License; <b>NumPy</b> — BSD
+                  3-Clause License; <b>U2-Netp ONNX Model</b> — Apache License 2.0
                 </li>
                 <li>
                   <b>pywebview</b> (6.2.1) — BSD 3-Clause License; <b>Bottle</b> (0.13.4) — MIT;{' '}

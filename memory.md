@@ -23,6 +23,14 @@ Living log of architectural decisions, bug discoveries, environment constraints,
 - **Context:** The v1.0 `assets/icon.ico` was abandoned per owner request.
 - **Decision:** Adopted a dark obsidian (`#0E1114`) rounded squircle tile with warm ivory (`#F1EEE6`) and brushed steel-blue (`#80A9C5 → #496F8E`) angled document cards plus conversion chevron, harmonized with the Figma Studio design system (`assets/icon.ico`, `assets/icon.png`, `public/favicon.png`, `public/favicon.svg`, `public/apple-touch-icon.png`).
 
+### 5. Local Remove BG (`u2netp.onnx` + ONNX Runtime) Instead of `@imgly/background-removal`
+- **Context:** Adding one-pass headshot background removal + background color fill + `< 20 KB` export while preserving the Web Studio's permissive MIT license and keeping `DeskConvert_Setup.exe` lean.
+- **Decision:** Avoided `@imgly/background-removal` (AGPL-3.0). Used `onnxruntime-web@1.21.0` (MIT, pinned jsDelivr WASM, `numThreads = 1`) on Web and `onnxruntime` (MIT) on Desktop sharing a single `4.57 MB` `u2netp.onnx` (Apache-2.0, SHA-256 `309C8469...`) asset in `public/models/u2netp.onnx` (`dist_web/models/u2netp.onnx`), plus an instant zero-fetch border-seeded Solid BG Swap mode with edge decontamination. Upgraded image compression to search resolution + quality together and apply watermark/metadata before trial encoding (defaulting watermark off for `remove_bg` cutouts/ID photos).
+
+### 6. Interactive Normalized Crop & Guided Remove BG Studio (`v2.1.0`)
+- **Context:** Users needed a clearer, friendlier flow for background removal (1-click ID presets, named color swatches, always-visible `< 20 KB` chips, live output preview before download) plus interactive cropping.
+- **Decision:** Stored crops as normalized `{x, y, width, height, aspectId?}` rectangles on `StoryboardItem` so `CropModal` maps 1-to-1 across previews, PDF `CropBox`/`MediaBox`, Pillow image crops, and `Remove BG` without altering bridge method names (preserving exact `ALLOWED_JS_API_METHODS` parity). Fixed Quick-Tool intent reset via `requestedToolRef` so selecting `Remove BG` (or any tool) on the home screen stays selected after loading files.
+
 ---
 
 ## v1.0 Audit Findings Resolved in v2.0

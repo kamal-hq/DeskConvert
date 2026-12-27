@@ -36,13 +36,9 @@ class WatermarkEngine:
         os.replace(temp_path, pdf_path)
 
     @staticmethod
-    def apply_to_image(image_path: str) -> None:
-        ext = os.path.splitext(image_path)[1].lower()
-        with Image.open(image_path) as raw_img:
-            original_mode = raw_img.mode
-            exif = raw_img.info.get("exif")
-            img = raw_img.convert("RGBA") if raw_img.mode != "RGBA" else raw_img.copy()
-
+    def render_onto_pil_image(raw_img: Image.Image) -> Image.Image:
+        """Draws the subtle DeskConvert watermark onto an in-memory PIL Image."""
+        img = raw_img.convert("RGBA") if raw_img.mode != "RGBA" else raw_img.copy()
         overlay = Image.new("RGBA", img.size, (255, 255, 255, 0))
         draw = ImageDraw.Draw(overlay)
         try:
@@ -57,7 +53,16 @@ class WatermarkEngine:
         fill_color = WatermarkEngine.COLOR + (int(255 * WatermarkEngine.OPACITY),)
         draw.text((x, y), WatermarkEngine.TEXT, font=font, fill=fill_color)
 
-        watermarked = Image.alpha_composite(img, overlay)
+        return Image.alpha_composite(img, overlay)
+
+    @staticmethod
+    def apply_to_image(image_path: str) -> None:
+        ext = os.path.splitext(image_path)[1].lower()
+        with Image.open(image_path) as raw_img:
+            original_mode = raw_img.mode
+            exif = raw_img.info.get("exif")
+            watermarked = WatermarkEngine.render_onto_pil_image(raw_img)
+
         if ext in (".jpg", ".jpeg", ".bmp") or original_mode in ("RGB", "P", "L", "CMYK"):
             bg = Image.new("RGB", watermarked.size, (255, 255, 255))
             bg.paste(watermarked, mask=watermarked.split()[3])

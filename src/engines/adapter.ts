@@ -1,4 +1,4 @@
-import type { CompressionEstimate, PageRange } from '../types';
+import type { CompressionEstimate, CropRect, PageRange } from '../types';
 
 export const SUPPORTED_PDF_EXT = '.pdf';
 export const SUPPORTED_IMAGE_EXTS = ['.jpg', '.jpeg', '.png', '.webp', '.bmp', '.tiff', '.tif'];
@@ -134,4 +134,69 @@ export function expandRangesToZeroBasedIndices(
 
 export function isDesktopBridgeAvailable(): boolean {
   return typeof window !== 'undefined' && Boolean((window as unknown as { pywebview?: { api?: unknown } }).pywebview?.api);
+}
+
+export function normalizeCropRect(crop?: CropRect | null): CropRect | null {
+  if (!crop) return null;
+  const rawX = Number(crop.x);
+  const rawY = Number(crop.y);
+  const rawW = Number(crop.width);
+  const rawH = Number(crop.height);
+  if (![rawX, rawY, rawW, rawH].every(Number.isFinite)) return null;
+
+  const x = Math.max(0, Math.min(0.95, rawX));
+  const y = Math.max(0, Math.min(0.95, rawY));
+  const width = Math.max(0.05, Math.min(1 - x, rawW));
+  const height = Math.max(0.05, Math.min(1 - y, rawH));
+
+  if (x <= 0.001 && y <= 0.001 && width >= 0.999 && height >= 0.999) {
+    return null;
+  }
+
+  return crop.aspectId
+    ? { x, y, width, height, aspectId: crop.aspectId }
+    : { x, y, width, height };
+}
+
+export function cropPixelBounds(
+  imgWidth: number,
+  imgHeight: number,
+  crop?: CropRect | null
+): { left: number; top: number; width: number; height: number } {
+  const safeW = Math.max(1, Math.round(imgWidth));
+  const safeH = Math.max(1, Math.round(imgHeight));
+  const norm = normalizeCropRect(crop);
+  if (!norm) {
+    return { left: 0, top: 0, width: safeW, height: safeH };
+  }
+  const left = Math.max(0, Math.min(safeW - 1, Math.round(norm.x * safeW)));
+  const top = Math.max(0, Math.min(safeH - 1, Math.round(norm.y * safeH)));
+  const width = Math.max(1, Math.min(safeW - left, Math.round(norm.width * safeW)));
+  const height = Math.max(1, Math.min(safeH - top, Math.round(norm.height * safeH)));
+  return { left, top, width, height };
+}
+
+export function computeCenteredAspectCrop(
+  imgWidth: number,
+  imgHeight: number,
+  targetPixelAspect: number,
+  aspectId?: string
+): CropRect {
+  const safeW = Math.max(1, imgWidth);
+  const safeH = Math.max(1, imgHeight);
+  const safeAspect = Math.max(0.05, targetPixelAspect);
+  const currentAspect = safeW / safeH;
+
+  let width = 1;
+  let height = 1;
+  if (currentAspect > safeAspect) {
+    // Image is wider than target aspect -> crop horizontally
+    width = Math.max(0.05, Math.min(1, safeAspect / currentAspect));
+  } else {
+    // Image is taller than target aspect -> crop vertically
+    height = Math.max(0.05, Math.min(1, currentAspect / safeAspect));
+  }
+  const x = (1 - width) / 2;
+  const y = (1 - height) / 2;
+  return aspectId ? { x, y, width, height, aspectId } : { x, y, width, height };
 }

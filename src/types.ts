@@ -4,13 +4,24 @@ export type ToolMode =
   | 'merge'
   | 'split'
   | 'batch_convert'
-  | 'ocr';
+  | 'ocr'
+  | 'remove_bg';
+
+export type BgRemovalMode = 'ai' | 'solid_color';
 
 export type ImageOutputFormat = 'JPG' | 'PNG' | 'WEBP' | 'BMP' | 'TIFF';
 export type SplitOutputMode = 'single' | 'individual';
 export type OcrOutputMode = 'searchable_pdf' | 'text_file';
 export type MetadataAction = 'keep' | 'strip';
 export type ThemeMode = 'dark' | 'light';
+
+export interface CropRect {
+  x: number; // 0..1 normalized left
+  y: number; // 0..1 normalized top
+  width: number; // 0.05..1 normalized width
+  height: number; // 0.05..1 normalized height
+  aspectId?: string;
+}
 
 export interface StoryboardItem {
   id: string;
@@ -20,6 +31,8 @@ export interface StoryboardItem {
   pageIndex: number; // 0-indexed page in source PDF (0 for images)
   pageLabel: string;
   thumbnailUrl: string;
+  originalThumbnailUrl?: string;
+  crop?: CropRect;
   sizeBytes: number;
   selected: boolean;
 }

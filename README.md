@@ -1,6 +1,6 @@
 # DeskConvert
 
-> **Privacy-First Local PDF & Image Studio (v2.0.1)**  
+> **Privacy-First Local PDF & Image Studio (v2.1.0)**  
 > Available both **online in your browser (Vercel)** and as a **standalone Windows desktop app**, built and maintained by **Muhammad Kamal**.
 
 ---
@@ -10,7 +10,7 @@
 | Platform | Access Link | Details |
 | :--- | :--- | :--- |
 | **Web Studio (Live)** | **[https://desk-convert.vercel.app/](https://desk-convert.vercel.app/)** | 100% in-browser WASM — zero uploads, instant access |
-| **Windows Desktop App (v2.0.1)** | **[DeskConvert_Setup.exe](https://github.com/kamal-hq/DeskConvert/releases/latest/download/DeskConvert_Setup.exe)** | Windows 10/11 (64-bit) — bundles Poppler & Tesseract OCR |
+| **Windows Desktop App (v2.1.0)** | **[DeskConvert_Setup.exe](https://github.com/kamal-hq/DeskConvert/releases/latest/download/DeskConvert_Setup.exe)** | Windows 10/11 (64-bit) — bundles Poppler & Tesseract OCR |
 
 - **Web App (Zero Uploads):** Runs 100% locally in your browser at **[desk-convert.vercel.app](https://desk-convert.vercel.app/)** using WebAssembly (`pdf-lib`, `pdfjs-dist`, HTML5 Canvas, `jszip`, and `tesseract.js`). Your files never leave your device.
 - **Windows Desktop App (`DeskConvert_Setup.exe`):** Uses the exact same studio UI wrapped in a native WebView2 shell (`pywebview`) powered by offline Python engines (`PyMuPDF`, `Pillow`, `Tesseract OCR`, `Poppler`) for large batches, recursive folder drops, and Quick Save.
@@ -42,7 +42,8 @@ Do not run the installer if the computed SHA-256 does not match the official rel
 | **Merge & Reorder** | Drag-and-drop mixed PDF/image storyboard | Drag-and-drop mixed PDF/image storyboard |
 | **Split PDF** | Multi-range Single PDF or Individual ZIP | Multi-range Single PDF or Individual PDFs |
 | **Batch Image Convert** | JPG, PNG, WebP, BMP, TIFF | JPG, PNG, WebP, BMP, TIFF |
-| **Smart Compression** | Adaptive PDF + image quality targeting | Adaptive PDF + image quality targeting |
+| **Smart Compression** | Adaptive PDF + dimension-aware image cap (`< 20 KB`–`< 250 KB` presets) | Adaptive PDF + dimension-aware image cap (`< 20 KB`–`< 250 KB` presets) |
+| **Remove BG · Fill & ID Size** | Local AI Cutout (`u2netp.onnx` + ONNX Runtime Web), Solid BG Swap, interactive Crop & Frame (`Passport 35x45`, `1:1`, `4:5`, `Free`), live preview, named color swatches, watermark excluded, one-pass `< 20 KB` export | Offline AI Cutout (`onnxruntime` + bundled `u2netp.onnx`), Solid BG Swap, interactive Crop & Frame, live preview, named color swatches, watermark excluded, one-pass `< 20 KB` export |
 | **OCR Studio** | `tesseract.js` Searchable PDF & `.txt` | Native Tesseract + Poppler Searchable PDF & `.txt` |
 | **Watermark & Metadata** | Toggleable stamp (OCR excluded) & strip/keep | Toggleable stamp (OCR excluded) & strip/keep |
 | **Recent History & Preview** | Local browser history + zoomable modal | Local persistent history + missing-file check |

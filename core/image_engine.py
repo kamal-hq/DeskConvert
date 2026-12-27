@@ -12,6 +12,37 @@ class ImageEngine:
     """Core engine for converting and processing images via Pillow."""
 
     @staticmethod
+    def apply_normalized_crop(img: Image.Image, crop: Optional[dict]) -> Image.Image:
+        """Applies a normalized {x, y, width, height} (0..1) crop rectangle to a PIL Image."""
+        if not crop or not isinstance(crop, dict):
+            return img
+        try:
+            raw_x = float(crop.get("x", 0.0))
+            raw_y = float(crop.get("y", 0.0))
+            raw_w = float(crop.get("width", 1.0))
+            raw_h = float(crop.get("height", 1.0))
+        except (TypeError, ValueError):
+            return img
+
+        if not all(v == v and abs(v) != float("inf") for v in (raw_x, raw_y, raw_w, raw_h)):
+            return img
+
+        x = max(0.0, min(0.95, raw_x))
+        y = max(0.0, min(0.95, raw_y))
+        w = max(0.05, min(1.0 - x, raw_w))
+        h = max(0.05, min(1.0 - y, raw_h))
+
+        if x <= 0.001 and y <= 0.001 and w >= 0.999 and h >= 0.999:
+            return img
+
+        img_w, img_h = img.size
+        left = max(0, min(img_w - 1, int(round(x * img_w))))
+        top = max(0, min(img_h - 1, int(round(y * img_h))))
+        cw = max(1, min(img_w - left, int(round(w * img_w))))
+        ch = max(1, min(img_h - top, int(round(h * img_h))))
+        return img.crop((left, top, left + cw, top + ch))
+
+    @staticmethod
     def convert_image(
         cached_source_path: str,
         output_folder: str,

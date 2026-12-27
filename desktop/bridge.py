@@ -11,6 +11,7 @@ from weakref import WeakKeyDictionary
 
 import webview
 
+from core.bg_engine import BgEngine
 from core.cache_manager import CacheManager
 from core.compression import CompressionEngine
 from core.export import ExportEngine
@@ -43,6 +44,8 @@ ALLOWED_JS_API_METHODS = frozenset({
     "split_pdf",
     "batch_convert_images",
     "run_ocr",
+    "preview_remove_bg",
+    "export_remove_bg",
 })
 
 _JS_API_INTERNAL_DUNDERS = frozenset({
@@ -205,6 +208,12 @@ class DeskConvertJsApi:
     def run_ocr(self, payload: Dict[str, Any]) -> Optional[Dict[str, Any]]:
         return _invoke_bridge(self, "run_ocr", payload, fallback_msg="OCR failed.")
 
+    def preview_remove_bg(self, payload: Dict[str, Any]) -> str:
+        return _invoke_bridge(self, "preview_remove_bg", payload, fallback_msg="Background preview failed.")
+
+    def export_remove_bg(self, payload: Dict[str, Any]) -> Optional[Dict[str, Any]]:
+        return _invoke_bridge(self, "export_remove_bg", payload, fallback_msg="Background removal failed.")
+
 
 class DeskConvertBridge:
     """Native JS <-> Python API exposed inside pywebview for offline desktop execution."""
@@ -261,7 +270,7 @@ class DeskConvertBridge:
 
     def get_app_info(self) -> Dict[str, Any]:
         return {
-            "version": "2.0.1",
+            "version": "2.1.0",
             "platform": sys.platform,
             "isDesktop": True,
         }
@@ -435,6 +444,7 @@ class DeskConvertBridge:
                     "pageIndex": page_idx,
                     "pageLabel": f"Page {page_idx + 1}" if kind == "pdf" else name,
                     "thumbnailUrl": thumb_url,
+                    "originalThumbnailUrl": thumb_url,
                     "sizeBytes": size_bytes,
                     "selected": False,
                 })
@@ -516,6 +526,7 @@ class DeskConvertBridge:
                     "pageIndex": page_idx,
                     "pageLabel": f"Page {page_idx + 1}" if kind == "pdf" else orig_name,
                     "thumbnailUrl": thumb_url,
+                    "originalThumbnailUrl": thumb_url,
                     "sizeBytes": size_bytes,
                     "selected": False,
                 })
@@ -534,6 +545,59 @@ class DeskConvertBridge:
         cached = self._get_verified_cached_path(source_id)
         return self.cache.get_full_res_data_url(cached, max(0, int(page_index)))
 
+    def _apply_crop_if_needed(self, cached_path: str, page_idx: int, crop_dict: Any) -> tuple[str, int]:
+        """Materializes a cropped temporary image or 1-page PDF inside cache.temp_dir when crop is active."""
+        if not isinstance(crop_dict, dict):
+            return cached_path, page_idx
+        try:
+            raw_x = float(crop_dict.get("x", 0.0))
+            raw_y = float(crop_dict.get("y", 0.0))
+            raw_w = float(crop_dict.get("width", 1.0))
+            raw_h = float(crop_dict.get("height", 1.0))
+        except (TypeError, ValueError):
+            return cached_path, page_idx
+        if not all(v == v and abs(v) != float("inf") for v in (raw_x, raw_y, raw_w, raw_h)):
+            return cached_path, page_idx
+
+        x = max(0.0, min(0.95, raw_x))
+        y = max(0.0, min(0.95, raw_y))
+        w = max(0.05, min(1.0 - x, raw_w))
+        h = max(0.05, min(1.0 - y, raw_h))
+        if x <= 0.001 and y <= 0.001 and w >= 0.999 and h >= 0.999:
+            return cached_path, page_idx
+
+        norm_crop = {"x": x, "y": y, "width": w, "height": h}
+
+        if Validators.is_pdf(cached_path):
+            import pymupdf as fitz
+
+            temp_pdf = os.path.join(self.cache.temp_dir, f"crop_{uuid.uuid4().hex[:10]}.pdf")
+            with fitz.open(cached_path) as src_doc:
+                safe_idx = max(0, min(int(page_idx), len(src_doc) - 1))
+                with fitz.open() as out_doc:
+                    out_doc.insert_pdf(src_doc, from_page=safe_idx, to_page=safe_idx)
+                    page = out_doc.load_page(0)
+                    r = page.rect
+                    clip = fitz.Rect(
+                        r.x0 + r.width * x,
+                        r.y0 + r.height * y,
+                        r.x0 + r.width * (x + w),
+                        r.y0 + r.height * (y + h),
+                    )
+                    page.set_cropbox(clip)
+                    page.set_mediabox(clip)
+                    out_doc.save(temp_pdf)
+            return temp_pdf, 0
+
+        from PIL import Image
+
+        Validators.validate_image_safety(cached_path)
+        temp_png = os.path.join(self.cache.temp_dir, f"crop_{uuid.uuid4().hex[:10]}.png")
+        with Image.open(cached_path) as raw_img:
+            cropped = ImageEngine.apply_normalized_crop(raw_img, norm_crop)
+            cropped.save(temp_png, format="PNG")
+        return temp_png, 0
+
     def _resolve_storyboard(self, items_payload: List[Dict[str, Any]]) -> List[tuple]:
         resolved = []
         for entry in items_payload or []:
@@ -544,7 +608,9 @@ class DeskConvertBridge:
                 cached = self._get_verified_cached_path(sid)
             except FileNotFoundError:
                 continue
-            resolved.append((cached, max(0, int(entry.get("pageIndex", 0)))))
+            page_idx = max(0, int(entry.get("pageIndex", 0)))
+            cached, page_idx = self._apply_crop_if_needed(cached, page_idx, entry.get("crop"))
+            resolved.append((cached, page_idx))
         if not resolved:
             raise ValueError("No valid staged files found.")
         return resolved
@@ -789,6 +855,151 @@ class DeskConvertBridge:
             "artifacts": [
                 {"fileName": os.path.basename(p), "savedPath": p, "sizeBytes": os.path.getsize(p), "mimeType": "image/*"}
                 for p in out_paths
+            ],
+            "outputDir": out_dir,
+        }
+
+    def _materialize_item_image(self, cached_path: str, page_index: int, dpi: int) -> tuple[str, bool]:
+        """Returns (image_path, is_temp) rasterizing PDF pages via PyMuPDF when needed."""
+        if not Validators.is_pdf(cached_path):
+            return cached_path, False
+        import pymupdf as fitz
+
+        temp_png = os.path.join(self.cache.temp_dir, f"bg_src_{uuid.uuid4().hex[:10]}.png")
+        with fitz.open(cached_path) as doc:
+            safe_idx = max(0, min(int(page_index), len(doc) - 1))
+            page = doc.load_page(safe_idx)
+            Validators.validate_render_pixmap_size(page.rect.width, page.rect.height, dpi)
+            pix = page.get_pixmap(dpi=dpi, alpha=False)
+            pix.save(temp_png)
+        return temp_png, True
+
+    def preview_remove_bg(self, payload: Dict[str, Any]) -> str:
+        import io as _io
+
+        source_id = str(payload.get("sourceId", ""))
+        page_index = max(0, int(payload.get("pageIndex", 0)))
+        cached = self._get_verified_cached_path(source_id)
+        cached, page_index = self._apply_crop_if_needed(cached, page_index, payload.get("crop"))
+        mode = "solid_color" if payload.get("removalMode") == "solid_color" else "ai"
+        bg_color = str(payload.get("bgColor", "transparent"))
+        tolerance = max(5, min(100, int(payload.get("tolerance", 32))))
+
+        img_path, is_temp = self._materialize_item_image(cached, page_index, dpi=150)
+        try:
+            preview_img = BgEngine.preview_image(
+                img_path,
+                mode=mode,
+                bg_color=bg_color,
+                tolerance=tolerance,
+                max_dim=960,
+            )
+            buf = _io.BytesIO()
+            preview_img.save(buf, format="PNG")
+            encoded = base64.b64encode(buf.getvalue()).decode("ascii")
+            return f"data:image/png;base64,{encoded}"
+        finally:
+            if is_temp and os.path.exists(img_path):
+                try:
+                    os.remove(img_path)
+                except OSError:
+                    pass
+
+    def export_remove_bg(self, payload: Dict[str, Any]) -> Optional[Dict[str, Any]]:
+        ordered = self._resolve_storyboard(payload["items"])
+        mode = "solid_color" if payload.get("removalMode") == "solid_color" else "ai"
+        bg_color = str(payload.get("bgColor", "transparent"))
+        tolerance = max(5, min(100, int(payload.get("tolerance", 32))))
+        fmt = str(payload.get("format", "PNG")).upper()
+        if fmt == "JPEG":
+            fmt = "JPG"
+        elif fmt == "TIF":
+            fmt = "TIFF"
+        ext = fmt.lower()
+        dpi = max(72, min(1200, int(payload.get("dpi", 300))))
+        wm = bool(payload.get("watermarkEnabled", False))
+        meta = "strip" if payload.get("metadataAction") == "strip" else "keep"
+        raw_comp = payload.get("compressionBytes")
+        compression_bytes = int(raw_comp) if raw_comp and int(raw_comp) > 0 else None
+
+        saved_paths: List[str] = []
+        if len(ordered) == 1:
+            cached_path, page_idx = ordered[0]
+            first_sid = payload["items"][0]["sourceId"]
+            stem = self._safe_stem_for_source(first_sid, "image")
+            out_path = self._choose_save_file(
+                f"{stem}_nobg", f".{ext}", f"{fmt} Files (*.{ext})"
+            )
+            if not out_path:
+                return None
+            img_path, is_temp = self._materialize_item_image(cached_path, page_idx, dpi=dpi)
+            try:
+                final_path = BgEngine.process_image(
+                    img_path,
+                    output_path=out_path,
+                    target_format=fmt,
+                    mode=mode,
+                    bg_color=bg_color,
+                    tolerance=tolerance,
+                    target_bytes=compression_bytes,
+                    metadata_action=meta,
+                    watermark_enabled=wm,
+                )
+                saved_paths.append(final_path)
+            finally:
+                if is_temp and os.path.exists(img_path):
+                    try:
+                        os.remove(img_path)
+                    except OSError:
+                        pass
+            out_dir = os.path.dirname(saved_paths[0])
+        else:
+            out_dir = self._choose_output_dir()
+            if not out_dir:
+                return None
+            for idx, (cached_path, page_idx) in enumerate(ordered):
+                sid = payload["items"][idx]["sourceId"]
+                raw_stem = self._safe_stem_for_source(sid, "image")
+                stem_override = (
+                    f"{raw_stem}_p{page_idx + 1}" if Validators.is_pdf(cached_path) else raw_stem
+                )
+                img_path, is_temp = self._materialize_item_image(cached_path, page_idx, dpi=dpi)
+                try:
+                    final_path = BgEngine.process_image(
+                        img_path,
+                        output_folder=out_dir,
+                        target_format=fmt,
+                        mode=mode,
+                        bg_color=bg_color,
+                        tolerance=tolerance,
+                        target_bytes=compression_bytes,
+                        metadata_action=meta,
+                        watermark_enabled=wm,
+                        stem_override=stem_override,
+                    )
+                    saved_paths.append(final_path)
+                finally:
+                    if is_temp and os.path.exists(img_path):
+                        try:
+                            os.remove(img_path)
+                        except OSError:
+                            pass
+
+        if saved_paths:
+            self.history.add_entry(saved_paths[0])
+        self._register_allowed_open_dir(out_dir)
+        mime_ext = "jpeg" if ext == "jpg" else ext
+        return {
+            "summary": f"Exported {len(saved_paths)} background-removed image(s) to {out_dir}",
+            "outputCount": len(saved_paths),
+            "artifacts": [
+                {
+                    "fileName": os.path.basename(p),
+                    "savedPath": p,
+                    "sizeBytes": os.path.getsize(p),
+                    "mimeType": f"image/{mime_ext}",
+                }
+                for p in saved_paths
             ],
             "outputDir": out_dir,
         }

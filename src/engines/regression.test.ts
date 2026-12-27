@@ -162,6 +162,16 @@ describe('security-compliance-audit web regression suite', () => {
     expect(webEngineSrc).toContain('https://cdn.jsdelivr.net/npm/tesseract.js@5.1.1/dist/worker.min.js');
     expect(webEngineSrc).toContain('https://cdn.jsdelivr.net/npm/tesseract.js-core@5.1.1');
     expect(webEngineSrc).toContain('https://cdn.jsdelivr.net/npm/@tesseract.js-data/eng@1.0.0/4.0.0_best_int');
+
+    // Web BG Removal pins exact onnxruntime-web CDN version matching package.json and ships local u2netp.onnx
+    const pkg = JSON.parse(fs.readFileSync(path.join(REPO_ROOT, 'package.json'), 'utf-8'));
+    const ortVersion = String(pkg.dependencies['onnxruntime-web'] || '');
+    expect(ortVersion).toMatch(/^\d+\.\d+\.\d+$/);
+    const bgEngineSrc = fs.readFileSync(path.join(REPO_ROOT, 'src/engines/bgEngine.ts'), 'utf-8');
+    expect(bgEngineSrc).toContain(`https://cdn.jsdelivr.net/npm/onnxruntime-web@${ortVersion}/dist/`);
+    const modelPath = path.join(REPO_ROOT, 'public/models/u2netp.onnx');
+    expect(fs.existsSync(modelPath)).toBe(true);
+    expect(fs.statSync(modelPath).size).toBe(4574861);
   });
 
   it('keeps generous web safety caps for normal documents while blocking extreme bombs', () => {

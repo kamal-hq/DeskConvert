@@ -36,3 +36,10 @@
 ## Phase 5 — Final Verification & Release Sync
 - [x] Run full `pytest`, `vitest`, TypeScript check, Vite production build (`dist_web/`), and desktop build checks.
 - [x] Update `README.md` and `memory.md` with exact verified commands, release instructions for Vercel + GitHub Releases, and final status.
+
+## Phase 6 — Remove BG, Background Fill & Sub-20 KB One-Pass Export
+- [x] Upgrade `core/compression.py` and `src/engines/webEngine.ts` with dimension-aware progressive resolution + quality search (`< 20 KB`–`< 250 KB`) and in-memory watermark/metadata handling before encoding (preventing re-save bloat).
+- [x] Add `core/bg_engine.py` and `src/engines/bgEngine.ts` with local `u2netp.onnx` (Apache-2.0) AI Cutout (`onnxruntime` / `onnxruntime-web` MIT), instant Solid BG Swap (border-seeded flood fill + edge decontamination), and preset/custom color fills.
+- [x] Wire `preview_remove_bg` and `export_remove_bg` across `desktop/bridge.py`, `src/engines/desktopEngine.ts`, and `DeskConvert.spec` (watermark excluded by default).
+- [x] Update studio UI (`src/App.tsx`, `src/components/Icons.tsx`, `src/index.css`), legal notices (`LegalModal.tsx`, `THIRD_PARTY_NOTICES.md`), and automated test suites.
+- [x] Add interactive `CropModal` (`Free`, `Passport 35x45`, `1:1`, `4:5`, `3:4`, `16:9`) wired across all Web & Desktop engines (`src/engines/webEngine.ts`, `core/image_engine.py`, `desktop/bridge.py`), live debounced cutout preview with cached color switching, 1-click ID presets, named color swatches, always-visible `< 20 KB`–`< 250 KB` chips, and Home Quick-Tool mode persistence (`v2.1.0`).

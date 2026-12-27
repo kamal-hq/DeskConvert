@@ -200,3 +200,143 @@ def test_installer_asset_checksum_verification(tmp_path):
     ok, errors = verify_assets(str(assets_dir), manifest_path)
     assert ok is False
     assert any("UNEXPECTED" in e for e in errors)
+
+
+def test_bg_engine_solid_swap_and_sub_20kb_compression(tmp_path):
+    import numpy as np
+    from PIL import ImageDraw
+    from core.bg_engine import BgEngine, find_u2netp_model_path
+
+    # Synthetic portrait on pure white background with an enclosed white shirt highlight
+    src_path = str(tmp_path / "headshot_white.png")
+    img = Image.new("RGB", (400, 500), (255, 255, 255))
+    draw = ImageDraw.Draw(img)
+    draw.ellipse((120, 70, 280, 250), fill=(195, 145, 115))  # head
+    draw.rectangle((90, 260, 310, 499), fill=(35, 45, 65))  # jacket
+    draw.rectangle((165, 290, 235, 380), fill=(252, 252, 252))  # enclosed white shirt
+    img.save(src_path)
+
+    # Solid BG Swap -> Passport Blue (#1E62B5 = 30, 98, 181)
+    blue_out = str(tmp_path / "headshot_blue.png")
+    BgEngine.process_image(
+        src_path,
+        output_path=blue_out,
+        target_format="PNG",
+        mode="solid_color",
+        bg_color="#1E62B5",
+        tolerance=32,
+        watermark_enabled=False,
+    )
+    with Image.open(blue_out) as out_img:
+        arr = np.asarray(out_img)
+        # Outer corners must become Passport Blue
+        assert abs(int(arr[5, 5, 0]) - 30) <= 2
+        assert abs(int(arr[5, 5, 1]) - 98) <= 2
+        assert abs(int(arr[5, 5, 2]) - 181) <= 2
+        # Enclosed white shirt inside the jacket MUST remain white (protected by flood-fill)
+        assert arr[330, 200, 0] > 240 and arr[330, 200, 1] > 240 and arr[330, 200, 2] > 240
+        # Face region intact
+        assert abs(int(arr[150, 200, 0]) - 195) <= 5
+
+    # Transparent cutout PNG
+    alpha_out = str(tmp_path / "headshot_transparent.png")
+    BgEngine.process_image(
+        src_path,
+        output_path=alpha_out,
+        target_format="PNG",
+        mode="solid_color",
+        bg_color="transparent",
+        tolerance=32,
+    )
+    with Image.open(alpha_out) as a_img:
+        assert a_img.mode == "RGBA"
+        a_arr = np.asarray(a_img)
+        assert a_arr[5, 5, 3] == 0
+        assert a_arr[150, 200, 3] == 255
+
+    # Verify bundled u2netp.onnx exists and matches pinned SHA-256
+    import hashlib
+
+    model_path = find_u2netp_model_path()
+    assert model_path is not None and os.path.isfile(model_path)
+    digest = hashlib.sha256(open(model_path, "rb").read()).hexdigest().upper()
+    assert digest == "309C8469258DDA742793DCE0EBEA8E6DD393174F89934733ECC8B14C76F4DDD8"
+
+    # Sub-20 KB one-pass compression on a large noisy 1600x2000 portrait WITH watermark enabled
+    big_src = str(tmp_path / "big_portrait.png")
+    big_noisy = Image.effect_noise((1600, 2000), 65).convert("RGB")
+    big_draw = ImageDraw.Draw(big_noisy)
+    big_draw.rectangle((0, 0, 1599, 1999), outline=(255, 255, 255), width=20)
+    big_noisy.save(big_src)
+
+    sub20_out = str(tmp_path / "big_sub20.jpg")
+    CompressionEngine.compress_image(
+        big_src,
+        sub20_out,
+        20_000,
+        watermark_enabled=True,
+        metadata_action="strip",
+        allow_under_target=True,
+    )
+    assert os.path.getsize(sub20_out) <= 20_000
+    with Image.open(sub20_out) as s_img:
+        assert s_img.info.get("exif") is None
+
+
+def test_bg_engine_ai_mode_inference(tmp_path):
+    ort = pytest.importorskip("onnxruntime")
+    assert ort is not None
+    from PIL import ImageDraw
+    from core.bg_engine import BgEngine
+
+    src_path = str(tmp_path / "subject_scene.png")
+    img = Image.new("RGB", (320, 320), (220, 230, 240))
+    draw = ImageDraw.Draw(img)
+    draw.ellipse((110, 40, 210, 150), fill=(185, 130, 100))
+    draw.rounded_rectangle((75, 155, 245, 310), radius=30, fill=(35, 50, 75))
+    img.save(src_path)
+
+    out_png = str(tmp_path / "ai_transparent.png")
+    BgEngine.process_image(
+        src_path,
+        output_path=out_png,
+        target_format="PNG",
+        mode="ai",
+        bg_color="transparent",
+    )
+    with Image.open(out_png) as out_img:
+        assert out_img.mode == "RGBA"
+        assert out_img.size == (320, 320)
+
+    out_jpg = str(tmp_path / "ai_blue_sub20.jpg")
+    BgEngine.process_image(
+        src_path,
+        output_path=out_jpg,
+        target_format="JPG",
+        mode="ai",
+        bg_color="#1E62B5",
+        target_bytes=20 * 1024,
+        metadata_action="strip",
+        watermark_enabled=False,
+    )
+    assert os.path.isfile(out_jpg)
+    assert os.path.getsize(out_jpg) <= 20 * 1024
+
+
+def test_image_engine_apply_normalized_crop():
+    img = Image.new("RGB", (400, 300), (20, 40, 80))
+    # Full-frame or None leaves image unchanged
+    assert ImageEngine.apply_normalized_crop(img, None).size == (400, 300)
+    assert ImageEngine.apply_normalized_crop(
+        img, {"x": 0.0, "y": 0.0, "width": 1.0, "height": 1.0}
+    ).size == (400, 300)
+    # 50% width x 60% height crop -> exact 200x180 pixels
+    cropped = ImageEngine.apply_normalized_crop(
+        img, {"x": 0.1, "y": 0.1, "width": 0.5, "height": 0.6}
+    )
+    assert cropped.size == (200, 180)
+    # Out-of-bounds crop is safely clamped without crashing
+    clamped = ImageEngine.apply_normalized_crop(
+        img, {"x": 0.8, "y": 0.8, "width": 0.9, "height": 0.9}
+    )
+    assert clamped.size == (80, 60)

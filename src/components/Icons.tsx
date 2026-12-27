@@ -8,6 +8,8 @@ export type IconName =
   | 'clock'
   | 'close'
   | 'compress'
+  | 'crop'
+  | 'cutout'
   | 'download'
   | 'eye'
   | 'file'
@@ -70,6 +72,19 @@ export function Icon({ name, size = 18 }: { name: IconName; size?: number }) {
         <path d="M20 10h-6V4" />
         <path d="m14 10 7-7" />
         <path d="m3 21 7-7" />
+      </>
+    ),
+    crop: (
+      <>
+        <path d="M6 2v14a2 2 0 0 0 2 2h14" />
+        <path d="M18 22V8a2 2 0 0 0-2-2H2" />
+      </>
+    ),
+    cutout: (
+      <>
+        <rect x="3" y="3" width="18" height="18" rx="3" strokeDasharray="3 2.5" />
+        <circle cx="12" cy="9.5" r="2.8" />
+        <path d="M6.8 18c.8-2.8 2.8-4.2 5.2-4.2s4.4 1.4 5.2 4.2" />
       </>
     ),
     download: (

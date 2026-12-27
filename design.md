@@ -49,9 +49,9 @@ Visual specification for DeskConvert v2.0, derived from the Figma studio prototy
      - *Empty State:* Dotted studio grid + dashed dropzone (`Drop PDFs, Images, or Folders`), format pills, `Browse Files` / `Browse Folder` buttons, 6 Quick-Tool launch cards, and subtle desktop installer banner.
      - *Loaded State:* Sticky toolbar (`Add files`, Grid/List view toggle, Clear), responsive `page-grid` (3 columns desktop, 2 mobile) with drag-to-reorder cards, selection checkboxes, hover `Preview` & `Delete` actions, and floating bottom `selection-bar` (`N pages selected · Undo delete · Add more · Clear`).
    - **Right Contextual Inspector (`326px`):**
-     - Compact tool grid (`To image`, `To PDF`, `Merge`, `Split`, `Batch`, `OCR`).
-     - Adaptive tool options: image format pills (`JPG`, `PNG`, `WEBP`, `BMP`, `TIFF`), DPI dropdown (`72`, `150`, `300`, `600`), multi-range split chips + `Single PDF / Individual PDFs` toggle, OCR output mode (`Searchable PDF` / `Text .txt`).
-     - Smart Compression card (toggle + target size KB/MB + reduction meter + quality hint).
+   - Compact tool grid (`To image`, `To PDF`, `Merge`, `Split`, `Batch`, `OCR`, plus featured full-width `Remove BG`).
+   - Adaptive tool options: image format pills (`JPG`, `PNG`, `WEBP`, `BMP`, `TIFF`), DPI dropdown (`72`, `150`, `300`, `600`), multi-range split chips + `Single PDF / Individual PDFs` toggle, OCR output mode (`Searchable PDF` / `Text .txt`), and Remove BG controls (`AI Cutout` / `Solid BG Swap` + edge tolerance slider, 7 background fill swatches + custom hex color picker, and live cutout preview).
+   - Smart Compression card (toggle + `< 20 KB` / `< 50 KB` / `< 100 KB` / `< 250 KB` preset chips + target size KB/MB + reduction meter + quality hint).
      - Compact Watermark & Metadata toggles.
      - Sticky gradient `Export` CTA + live progress bar & toast notifications.
 3. **Modals & Responsive Breakpoints:**

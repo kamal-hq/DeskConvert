@@ -1,5 +1,6 @@
 import type {
   AppSettings,
+  CropRect,
   ExportResult,
   HistoryEntry,
   ImageOutputFormat,
@@ -32,7 +33,7 @@ export interface DesktopBridgeApi {
   open_path(path: string): Promise<void>;
   open_external_url(url: string): Promise<boolean>;
   export_pdf_to_images(payload: {
-    items: Array<{ sourceId: string; pageIndex: number }>;
+    items: Array<{ sourceId: string; pageIndex: number; crop?: CropRect }>;
     format: ImageOutputFormat;
     dpi: number;
     watermarkEnabled: boolean;
@@ -40,27 +41,27 @@ export interface DesktopBridgeApi {
     compressionBytes: number | null;
   }): Promise<ExportResult | null>;
   export_images_to_pdf(payload: {
-    items: Array<{ sourceId: string; pageIndex: number }>;
+    items: Array<{ sourceId: string; pageIndex: number; crop?: CropRect }>;
     watermarkEnabled: boolean;
     metadataAction: string;
     compressionBytes: number | null;
     separateFiles?: boolean;
   }): Promise<ExportResult | null>;
   merge_files(payload: {
-    items: Array<{ sourceId: string; pageIndex: number }>;
+    items: Array<{ sourceId: string; pageIndex: number; crop?: CropRect }>;
     watermarkEnabled: boolean;
     metadataAction: string;
     compressionBytes: number | null;
   }): Promise<ExportResult | null>;
   split_pdf(payload: {
-    items: Array<{ sourceId: string; pageIndex: number }>;
+    items: Array<{ sourceId: string; pageIndex: number; crop?: CropRect }>;
     ranges: PageRange[];
     mode: SplitOutputMode;
     watermarkEnabled: boolean;
     metadataAction: string;
   }): Promise<ExportResult | null>;
   batch_convert_images(payload: {
-    items: Array<{ sourceId: string; pageIndex: number }>;
+    items: Array<{ sourceId: string; pageIndex: number; crop?: CropRect }>;
     format: ImageOutputFormat;
     dpi?: number;
     watermarkEnabled: boolean;
@@ -68,8 +69,27 @@ export interface DesktopBridgeApi {
     compressionBytes: number | null;
   }): Promise<ExportResult | null>;
   run_ocr(payload: {
-    items: Array<{ sourceId: string; pageIndex: number }>;
+    items: Array<{ sourceId: string; pageIndex: number; crop?: CropRect }>;
     mode: OcrOutputMode;
+  }): Promise<ExportResult | null>;
+  preview_remove_bg(payload: {
+    sourceId: string;
+    pageIndex: number;
+    removalMode: 'ai' | 'solid_color';
+    bgColor: string;
+    tolerance: number;
+    crop?: CropRect;
+  }): Promise<string>;
+  export_remove_bg(payload: {
+    items: Array<{ sourceId: string; pageIndex: number; crop?: CropRect }>;
+    removalMode: 'ai' | 'solid_color';
+    bgColor: string;
+    tolerance: number;
+    format: ImageOutputFormat;
+    dpi: number;
+    watermarkEnabled: boolean;
+    metadataAction: string;
+    compressionBytes: number | null;
   }): Promise<ExportResult | null>;
 }
 

@@ -20,6 +20,8 @@ The **Web Studio** (`dist_web/`) uses only permissive licenses (MIT, Apache-2.0,
 | **Tesseract.js** (`tesseract.js`) | 5.1.1 | Apache-2.0 | Browser WebAssembly OCR orchestration |
 | **Tesseract.js Core** (`tesseract.js-core`, fetched via jsDelivr on Web OCR) | 5.1.1 | Apache-2.0 | WebAssembly build of Tesseract OCR engine |
 | **Tesseract.js English Data** (`@tesseract.js-data/eng`, fetched via jsDelivr on Web OCR) | 1.0.0 (`4.0.0_best_int`) | Apache-2.0 | English LSTM OCR traineddata |
+| **ONNX Runtime Web** (`onnxruntime-web`, WASM fetched via jsDelivr on Web AI BG removal) | 1.21.0 | MIT | Client-side WebAssembly inference for local background removal |
+| **U2-Netp ONNX Model** (`public/models/u2netp.onnx`, `xuebinqin/U-2-Net`) | v0.0.0 (`4.57 MB`) | Apache-2.0 | Lightweight local salient-object segmentation model for background removal |
 | **Fontsource Manrope** (`@fontsource/manrope`) | 5.3.0 | SIL OFL-1.1 | Self-hosted UI sans-serif font (`.woff2`/`.woff`) |
 | **Fontsource DM Mono** (`@fontsource/dm-mono`) | 5.3.0 | SIL OFL-1.1 | Self-hosted UI monospace font (`.woff2`/`.woff`) |
 
@@ -42,6 +44,9 @@ In addition to embedding the compiled Web Studio frontend (`dist_web/`), the Win
 | **Python Runtime** | 3.12.10 | PSF License 2.0 | Embedded interpreter via PyInstaller |
 | **PyMuPDF / MuPDF** | `1.28.2` | **GNU AGPL-3.0** (or Artifex Commercial License) | **Strong copyleft.** PDF parsing, rendering, merging, splitting, compression |
 | **Pillow (PIL)** | `13.0.0` | MIT-CMU | Image conversion, EXIF/metadata handling, compression, watermarking |
+| **ONNX Runtime** (`onnxruntime`) | `>=1.20.0,<2.0.0` | MIT | Offline CPU inference for local `u2netp.onnx` background removal |
+| **NumPy** (`numpy`) | `>=2.0.0` | BSD-3-Clause | Fast image tensor, border sampling, and edge decontamination math |
+| **U2-Netp ONNX Model** (`dist_web/models/u2netp.onnx`) | v0.0.0 (`4.57 MB`) | Apache-2.0 | Bundled offline local segmentation weights (same file as Web Studio) |
 | **pywebview** | `6.2.1` | BSD-3-Clause | Native Windows WebView2 desktop shell |
 | **Bottle** | `0.13.4` | MIT | Localhost static HTTP server used by `pywebview` |
 | **proxy-tools** | `0.1.0` | BSD-2-Clause | Dependency of `pywebview` |
